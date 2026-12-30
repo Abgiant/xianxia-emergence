@@ -1,0 +1,62 @@
+# ============================================================
+# 路线 B 小世界语言实验（24x24 v7：健康生态 + Cue-to-Signal + 听声戒备）
+# 修复 v6 种群跌破 guard_threshold(10) 导致随机重生淹没演化的问题：
+# 1) 降低捕食者致死率（count=1, melee_dmg=30, attack_cooldown=2），让种群稳定在 50~75 自然演化
+# 2) emit_cost=2.5 + ambient_gain=0.8 + reproduce_min_vit=75.0，保证移动与繁殖空间
+# 3) 保留物理耦合：pain_cue_prob=0.8, rest_vuln_mult=1.6, herd_defense=0.25, vision=2 vs hear_scale=6.0
+# ============================================================
+_base: m2_cradle.yaml
+
+world:
+  h: 24
+  w: 24
+  wrap: true
+  vision: 2
+  base_qi: 60.0
+  peaks: 2
+  peak_value: 100.0
+  stones_per_peak: 10
+  regen_per_tick: 0.0
+  surges: null
+
+physics:
+  emit_cost: 2.5
+  rest_gain: 5.0
+  ambient_gain: 0.8
+  reproduce_min_vit: 75.0
+
+actions:
+  allowed: ["move", "rest", "attack_melee", "reproduce"]
+
+predator:
+  enabled: true
+  count: 1
+  melee_dmg: 30.0
+  rest_vuln_mult: 1.6
+  herd_defense: 0.25
+  attack_cooldown: 2
+
+init:
+  population: 60
+  skills: empty
+  bootstrap_frac: 0.0
+
+evolution:
+  max_pop: 75
+  guard_threshold: 10
+  respawn_count: 15
+
+brain:
+  tau: 0.35
+  device: auto
+
+comm:
+  K: 3
+  hear_scale: 6.0
+  pain_cue_prob: 0.8
+
+obs:
+  census_every: 100
+  lang_log: true
+  lang_sample: 1.0
+  events: false

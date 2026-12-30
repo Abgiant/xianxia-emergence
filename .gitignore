@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Simulation runs & large checkpoints
+runs/
+logs/
+viewer/replay_data.json
+*.json.gz
+*.npz
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

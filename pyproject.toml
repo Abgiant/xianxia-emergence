@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xiuzhen-alife"
+version = "0.2.0"
+description = "Xiuzhen-ALife: artificial-life sandbox for emergent cultivation physics (spec v0.2)"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26", "pyyaml>=6.0"]
+
+[project.optional-dependencies]
+viewer = ["matplotlib>=3.8"]
+test = ["pytest>=8.0"]
+
+[tool.setuptools]
+packages = ["world", "body", "meridian", "brain", "sim", "obs", "tools", "viewer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

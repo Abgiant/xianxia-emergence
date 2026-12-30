@@ -1,0 +1,69 @@
+# ============================================================
+# 路线 B 小世界语言实验（24x24 v10：稳定种群 + 双情境 + 高抑噪代价）
+# 修复 v9 的两处生态失衡：
+# 1) 单捕食者 (count=1, melee_dmg=25, rest_vuln_mult=2.0) + ambient_gain=0.45，
+#    保证种群稳定在 50~75 不触发灭绝保护重生
+# 2) 适度灵潮 (every=100, count=2, amount=300, sigma=2.0) + base_qi=5.0，
+#    避免全图灵气溢出，保留“贫瘠 vs 灵潮富气”真实差异
+# 3) emit_cost=5.5 > rest_gain=4.5，保持低背景噪声 (~10%)
+# ============================================================
+_base: m2_cradle.yaml
+
+world:
+  h: 24
+  w: 24
+  wrap: true
+  vision: 2
+  base_qi: 5.0
+  peaks: 0
+  peak_value: 0.0
+  stones_per_peak: 0
+  regen_per_tick: 0.0
+  surges:
+    every: 100
+    count: 2
+    amount: 300.0
+    sigma: 2.0
+    lifetime: 80
+
+physics:
+  emit_cost: 5.5
+  rest_gain: 4.5
+  ambient_gain: 0.45
+  reproduce_min_vit: 78.0
+
+actions:
+  allowed: ["move", "rest", "attack_melee", "reproduce"]
+
+predator:
+  enabled: true
+  count: 1
+  melee_dmg: 25.0
+  rest_vuln_mult: 2.0
+  herd_defense: 0.25
+  attack_cooldown: 2
+
+init:
+  population: 60
+  skills: empty
+  bootstrap_frac: 0.0
+
+evolution:
+  max_pop: 75
+  guard_threshold: 10
+  respawn_count: 15
+
+brain:
+  tau: 0.30
+  device: auto
+
+comm:
+  K: 2
+  hear_scale: 6.0
+  pain_cue_prob: 0.0
+
+obs:
+  census_every: 200
+  lang_log: true
+  lang_sample: 1.0
+  events: false

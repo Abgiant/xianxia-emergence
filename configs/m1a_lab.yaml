@@ -1,0 +1,71 @@
+_base: base.yaml
+# M1a 纯功法实验室：16x16 环面，200 个体静止，几何级补给，禁近战与外放
+# 注：规格写 8x8 + 200 个体，但"每地块最多 1 个体"(§3.1) 使 8x8=64 格装不下 200 人。
+# 按 §1 原则保持人口/空格比不变，把实验室放大到 16x16（256 格），见 DECISIONS D-001。
+world:
+  h: 16
+  w: 16
+  wrap: true
+  base_qi: 30
+  peaks: 0
+  peak_value: 0
+  peak_sigma: 2
+  stones_per_peak: 0
+  regen_to: 100
+  regen_every: 20        # 每 20 回合整图 free_qi 重置为 regen_to (实验室补给)
+physics:
+  # M1a 补给：每 regen_every 回合把 free_qi 全部设为 regen_to。
+  # vit 仍严格从地块扣除；总账以"补给即底噪"计（实验室专用，见 DECISIONS D-002）。
+  # 实验室经济：每回合补给把地块固定为 100，故行气"感应项"始终饱和。
+  # 随机行气平均可回本（见 DECISIONS D-002 的数值论证）。
+  y_base: 14.0
+  rest_gain: 3.0
+  c_step: 1.0
+  pen_no_edge: 0.0        # 无边的中断在 M1 由引擎频繁触发；设为 0 让"摸索"可活
+  pen_dead_node: 30.0
+  pen_polarity: 0.0
+  pen_repeat: 0.0
+  pen_hurt: 10.0
+  pen_toolong: 15.0
+  pen_spray_fail: 10.0
+  death_sigma: 2.0
+actions:
+  no_outward: true
+  allow_melee: false
+  allowed: [rest, move, execute_1, execute_2, execute_3, execute_explore,
+            execute_buffer, reproduce]
+init:
+  population: 200
+  skills: empty
+  # 初始化"文化种子"：10% 个体携带一条随机的合法闭环（保证首代即可示范）
+  bootstrap_frac: 0.30
+  bootstrap_len: 3
+  bootstrap_mode: cycle        # 用真实简单环做种子（D-012）
+  # M1a-c 合规性：初始注入少量"古老传承"的合法长周天（2%），
+  # 用于检验长周天能否在自然选择下存续（掌握者<30%）。见 DECISIONS D-012。
+  long_seed_lens: [7]
+  long_seed_frac: 0.02
+obs:
+  census_every: 50
+  events: true
+  audit_every: 20
+run:
+  ticks: 5000
+  checkpoint_every: 0
+  out: runs/m1a
+evolution:
+  max_pop: 200           # M1a 固定环境容量（8x8=64 格，实际受空格限制）
+  guard_threshold: 10
+  hall_size: 20
+  respawn_count: 20
+brain:
+  hidden1: 24
+  hidden2: 16
+
+# 实验室境界表：加大 vit_cap 以容纳行气收益（否则气血长期贴底，D-002）
+realms:
+  - {realm: 0, cult_threshold: 0,     vit_cap: 300,  upkeep: 0.6,  lifespan: 300,   carry_cap: 5,  intake_cap: 200,  breakthrough_len: null, hear_radius: 1,  melee_dmg: 5,  skill_base: 3, spray_cost_coeff: 0.25}
+  - {realm: 1, cult_threshold: 200,   vit_cap: 600,  upkeep: 0.6,  lifespan: 900,   carry_cap: 10, intake_cap: 300, breakthrough_len: 3,    hear_radius: 3,  melee_dmg: 8,  skill_base: 4, spray_cost_coeff: 0.22}
+  - {realm: 2, cult_threshold: 1500,  vit_cap: 1200, upkeep: 0.35, lifespan: 2500,  carry_cap: 20, intake_cap: 250, breakthrough_len: 5,    hear_radius: 5,  melee_dmg: 12, skill_base: 5, spray_cost_coeff: 0.18}
+  - {realm: 3, cult_threshold: 8000,  vit_cap: 2500, upkeep: 0.2,  lifespan: 7000,  carry_cap: 40, intake_cap: 600, breakthrough_len: 7,    hear_radius: 8,  melee_dmg: 16, skill_base: 6, spray_cost_coeff: 0.15}
+  - {realm: 4, cult_threshold: 40000, vit_cap: 5000, upkeep: 0.1,  lifespan: 20000, carry_cap: 80, intake_cap: 1500,breakthrough_len: 9,    hear_radius: 12, melee_dmg: 20, skill_base: 7, spray_cost_coeff: 0.12}

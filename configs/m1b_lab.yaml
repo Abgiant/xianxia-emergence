@@ -1,0 +1,24 @@
+_base: m1a_lab.yaml
+# M1b 功/秘共演实验室：同 M1a 地图与参数，开启 attack_melee 与 outward 秘法
+actions:
+  no_outward: false
+  allow_melee: true
+  allowed: null
+init:
+  population: 200
+  skills: empty
+  bootstrap_frac: 0.30
+  bootstrap_len: 4
+  bootstrap_mode: cycle
+  long_seed_lens: [7]
+  long_seed_frac: 0.02
+  # D-018：初始文化里已有少量"秘法"（合法开放路径，每个 R 档各取若干），
+  # 之后完全交给选择与无偏变异决定存亡。
+  mi_seed_frac: 0.06
+  mi_seed_classes: [0, 1, 2]
+  mi_seed_lens: [3, 4]
+run:
+  ticks: 10000
+  out: runs/m1b
+obs:
+  census_every: 50

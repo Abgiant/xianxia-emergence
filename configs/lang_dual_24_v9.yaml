@@ -1,0 +1,67 @@
+# ============================================================
+# 路线 B 小世界语言实验（24x24 v9：双情境“求生+求食”语义分化）
+# 1) 危险情境：双捕食者 (melee_dmg=25, rest_vuln_mult=2.0, herd_defense=0.25, attack_cooldown=2)
+# 2) 食物情境：基础灵气贫瘠 (base_qi=5.0, peaks=0) + 周期性富气灵潮 (surges)
+#    → 必须靠听觉/移动寻找灵潮，单靠原地 rest 无法长久繁荣
+# 3) 高发声代价 emit_cost=4.0 + 无强制随机痛呼 (pain_cue_prob=0.0)，避免符号被随机噪声稀释
+# ============================================================
+_base: m2_cradle.yaml
+
+world:
+  h: 24
+  w: 24
+  wrap: true
+  vision: 2
+  base_qi: 5.0
+  peaks: 0
+  peak_value: 0.0
+  stones_per_peak: 0
+  regen_per_tick: 0.0
+  surges:
+    every: 60
+    count: 3
+    amount: 500.0
+    sigma: 2.0
+    lifetime: 60
+
+physics:
+  emit_cost: 4.0
+  rest_gain: 6.0
+  ambient_gain: 0.3
+  reproduce_min_vit: 80.0
+
+actions:
+  allowed: ["move", "rest", "attack_melee", "reproduce"]
+
+predator:
+  enabled: true
+  count: 2
+  melee_dmg: 25.0
+  rest_vuln_mult: 2.0
+  herd_defense: 0.25
+  attack_cooldown: 2
+
+init:
+  population: 60
+  skills: empty
+  bootstrap_frac: 0.0
+
+evolution:
+  max_pop: 75
+  guard_threshold: 10
+  respawn_count: 15
+
+brain:
+  tau: 0.30
+  device: auto
+
+comm:
+  K: 2
+  hear_scale: 6.0
+  pain_cue_prob: 0.0
+
+obs:
+  census_every: 200
+  lang_log: true
+  lang_sample: 1.0
+  events: false

@@ -1,0 +1,65 @@
+# ============================================================
+# 路线 B 小世界语言实验（24x24 v6：Cue-to-Signal + 听声戒备/抱团防卫）
+# 1) 抑噪代价：emit_cost=5.0 逼出“安全静默、遇险才喊”，防止无脑常叫
+# 2) 视听信息差：vision=2 vs hear_scale=6.0（3:1 信息不对称 + 1 回合预警窗）
+# 3) 物理收益耦合：
+#    - pain_cue_prob=0.8：受击时生理痛呼（Cue-to-Signal 冷启动桥）
+#    - rest_vuln_mult=1.5：闭眼/休息时遇袭受 1.5x 伤害（听声惊醒/移动即物理减伤）
+#    - herd_defense=0.25：相邻同伴抱团防御每多 1 人减伤 25%（上限 60%）
+#    - attack_cooldown=1：捕食者攻击后 1 回合硬直，给预警逃生留出窗口
+# ============================================================
+_base: m2_cradle.yaml
+
+world:
+  h: 24
+  w: 24
+  wrap: true
+  vision: 2
+  base_qi: 60.0
+  peaks: 2
+  peak_value: 100.0
+  stones_per_peak: 10
+  regen_per_tick: 0.0
+  surges: null
+
+physics:
+  emit_cost: 5.0
+  rest_gain: 6.0
+  ambient_gain: 0.5
+  reproduce_min_vit: 85.0
+
+actions:
+  allowed: ["move", "rest", "attack_melee", "reproduce"]
+
+predator:
+  enabled: true
+  count: 2
+  melee_dmg: 45.0
+  rest_vuln_mult: 1.5
+  herd_defense: 0.25
+  attack_cooldown: 1
+
+init:
+  population: 60
+  skills: empty
+  bootstrap_frac: 0.0
+
+evolution:
+  max_pop: 75
+  guard_threshold: 10
+  respawn_count: 15
+
+brain:
+  tau: 0.35
+  device: auto
+
+comm:
+  K: 4
+  hear_scale: 6.0
+  pain_cue_prob: 0.8
+
+obs:
+  census_every: 100
+  lang_log: true
+  lang_sample: 1.0
+  events: false

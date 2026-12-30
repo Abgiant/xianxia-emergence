@@ -1,0 +1,57 @@
+# ============================================================
+# 路线 B 小世界语言实验（24x24 v4：文献最佳实践版）
+# 1) 信息差：视距 vision=1 格 vs 听距 hear_scale=6.0 格（6:1 信息不对称）
+# 2) 低噪音通道：brain.tau=0.25 + rest_gain=3.0 + emit_cost=2.5，抑制乱喊
+# 3) 亲缘+淘汰压力：较低种群密度 (max_pop=75) + 3 个高伤狂暴个体 (melee_dmg=70)
+# ============================================================
+_base: m2_cradle.yaml
+
+world:
+  h: 24
+  w: 24
+  wrap: true
+  vision: 1                          # 猎物只能看清周围 1 格，必须靠听觉提前预警
+  base_qi: 60.0
+  peaks: 2
+  peak_value: 100.0
+  stones_per_peak: 10
+  regen_per_tick: 0.0
+  surges: null
+
+physics:
+  emit_cost: 2.5                     # 真实发声体力代价，逼出“安全静默、遇险才喊”
+  rest_gain: 6.0                     # 适中回血：不喊能活，乱喊依然会亏体力
+  ambient_gain: 0.5
+  reproduce_min_vit: 85.0
+
+actions:
+  allowed: ["move", "rest", "attack_melee", "reproduce"]
+
+predator:
+  enabled: true
+  count: 2
+  melee_dmg: 45.0
+
+init:
+  population: 60
+  skills: empty
+  bootstrap_frac: 0.0
+
+evolution:
+  max_pop: 75
+  guard_threshold: 10
+  respawn_count: 15
+
+brain:
+  tau: 0.25                          # 低温采样，避免高熵随机乱喊淹没通道
+  device: auto
+
+comm:
+  K: 4
+  hear_scale: 6.0                    # 听距 6 格 >> 视距 1 格
+
+obs:
+  census_every: 100
+  lang_log: true
+  lang_sample: 1.0
+  events: false

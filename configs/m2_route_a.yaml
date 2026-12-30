@@ -1,0 +1,159 @@
+# ============================================================
+# 路线 A 小地图实验配置（v3：有限灵气 + 世界中心灵脉 + 秘法控距/空放练招）
+# - 关闭灵潮与灵脉再生：世界总灵气严格有限守恒
+# - 设立世界中心灵脉（浓度=1.0），其余区域浓度严格更低，且出生避开中心
+# - 修炼速度按局部灵气浓度比例衰减，观察是否涌现游历与中心争抢
+# - 血蓝分离 + 10 回合吐纳 + 熟练度上限 + 闭关护法 + 秘法控距与空放练招
+# 继承 m2_cradle.yaml（64x64 环面摇篮，暂不迁移到大地图）
+# ============================================================
+_base: m2_cradle.yaml
+
+world:
+  h: 128
+  w: 128
+  terrain: basins                    # 山脉盆地地貌：天然关隘与洞府山谷
+  basins: 5
+  wall_fraction: 0.10
+  corridor_width: 3
+  base_qi: 5.0                       # 外围荒野贫瘠，灵气集中在 5 大灵脉山谷
+  peaks: 4                           # 4 座外围盆地次级灵脉
+  peak_value: 220.0
+  center_peak: true                  # 启用世界中心主灵脉
+  center_peak_value: 495.0           # 中心浓度 5 + 495 = 500.0（归一化=1.0）
+  center_peak_sigma: 10.0
+  center_exclude_r: 14               # 初始投放避开中心 14 格半径
+  center_eye_rate: 24.0              # 世界中心灵眼：最富庶的争夺核心
+  basin_eye_rate: 14.0               # 4 座外围盆地次级灵眼：足以供养 4 大外围宗门聚落，形成五极争霸
+  vein_radius: 5                     # 灵脉矿点半径 5 格（受击可震落分级灵石）
+  regen_per_tick: 0.0                # 关闭全局再生
+  surges:                            # 每隔 5000 轮灵气喷发一次（天地潮汐）
+    every: 5000
+    count: 3
+    amount: 2500.0
+    sigma: 4.0
+    lifetime: 5000
+
+physics:
+  alpha: 0.008                       # 较慢扩散：防止外围荒野无限蹭灵脉灵气
+  rho_ref: 500.0                     # 与世界中心最高浓度对齐：中心=1.0，其余均<1.0
+  c_step: 0.20                       # 合理行气步耗：闭关不再把凡人自己抽死
+  ambient_gain: 0.75                 # 仅在灵脉区(free_qi>=150)达满额；荒野与枯竭区按浓度衰减，自然淘汰躺平
+  ambient_conc_ref: 150.0
+  gamma_atk: 1.5                     # 高品质秘法伤害更陡，成为真正的杀招
+  mi_pct_cost: true                  # 按蓝量百分比计费：低品 ~5%-14%，绝招(L=7..8) 78%-95%，上限(L>=9) 100%
+  separate_mp: true                  # 分离血条 (vit) 与蓝条 (mp)
+  mp_full_ticks: 10.0                # 吐纳 (rest) 约 10 回合从零回满蓝条
+  prof_lr: 0.05                      # 功法/秘法熟练度递增速率（上限 1.0）
+  miss_prof_ratio: 0.25              # 空放秘法也能获得 25% 熟练度增量（自发练招）
+  min_breakthrough_prof: 0.25        # 突破需要对应功法熟练度 >= 0.25
+  dynamic_spray_radius: true         # 高境界扩大秘法最大半径，且由大脑控制实际波及范围
+  realm_radius_step: 0.5             # 每 2 个境界最大半径 +1
+  cult_channel_ticks_per_edge: 0.5   # 闭关时长 = max(1, round(L * 0.5))
+  bond_resonance_bonus: 0.25         # 亲近个体（bond > 0.2）在 2 格内护法时的灵气共鸣加成
+  crowd_qi_penalty: 0.55             # 适度拥挤分流：既鼓励扩散与清场，又不把筑基/金丹突破彻底锁死
+  death_sigma: 0.8                   # 陨落灵气集中释放在原地，方便胜者直接吸纳战利品
+  death_trunc: 2.0
+  reproduce_min_vit: 36.0            # 凡人(40血)生育需高血量，高境界生育从容
+  reproduce_cost: 25.0
+  child_vit: 25.0
+  init_agent_vit: 34.0
+  vein_drop_stone: true              # 攻击灵脉地块有概率震落灵石（能量守恒转换）
+  vein_drop_p: 0.35
+  stone_tiers: true                  # 取消灵石回血，改为纯回蓝并分下/中/上品灵石
+  stone_tier_values: [20.0, 60.0, 180.0]
+  passive_mp_frac: 0.015             # 不闭关/不吐纳时的默认被动回蓝速率（按各境界 mp_cap 的 1.5%/回合）
+  spray_falloff: 1.0                 # 取消低打高衰减，伤害直接由施法者境界与秘法决定
+  melee_falloff: 1.0
+
+brain:
+  type: world_model                  # 轻量 GPU 世界模型 + 生涯在线物理因果学习 + 可演化欲望向量
+  tau: 0.28                          # 低温决策：保持连贯目的性，同时保留适度探索能力
+  wm_lr: 0.04                        # 生涯内世界模型在线学习速率
+  td_gamma: 0.92                     # 长期处境价值折扣因子
+  hysteresis: 0.0                    # 关闭人为动作惯性锁存，完全交给自然选择
+  no_primary_bias: true
+  mi_inherit_p: 1.0
+  device: auto                       # 有 CUDA 时自动启用 GPU 前向推理与在线学习
+
+skills:
+  guided_explore_p: 0.75             # 拓扑感知探索概率，提升高阶闭环 (L>=7/9) 涌现率
+  decouple_gong_mi: true             # 功法(slot 0)与秘法(slot 1..2)彻底解耦，互不挤占
+  max_mi_slots: null
+
+init:
+  population: 120
+
+evolution:
+  max_pop: 200                       # 128x128 五大山谷容纳 200 人，舒展且多极竞争
+
+realms:
+  - realm: 0                         # 凡人：与炼气期存在天壤之别
+    cult_threshold: 0
+    vit_cap: 40
+    mp_cap: 20
+    rest_vit_gain: 0.20              # 凡人吐纳几乎只回蓝、回血极微弱；唯有踏入炼气期才真正拥有强恢复力
+    upkeep: 0.65
+    lifespan: 240                    # ~60 岁
+    carry_cap: 3
+    intake_cap: 120
+    breakthrough_len: null
+    hear_radius: 1
+    melee_dmg: 6
+    skill_base: 1
+    spray_cost_coeff: 0.30
+  - realm: 1                         # 炼气期：跨出凡俗第一步，可秒杀凡人
+    cult_threshold: 80
+    vit_cap: 160
+    mp_cap: 160
+    rest_vit_gain: 2.5
+    upkeep: 0.40
+    lifespan: 700                    # ~175 岁
+    carry_cap: 8
+    intake_cap: 800
+    breakthrough_len: 3
+    hear_radius: 3
+    melee_dmg: 45                    # 一击几乎秒杀凡人 (40血)
+    skill_base: 8
+    spray_cost_coeff: 0.22
+  - realm: 2                         # 筑基期
+    cult_threshold: 600
+    vit_cap: 550
+    mp_cap: 550
+    rest_vit_gain: 10.0
+    upkeep: 0.35
+    lifespan: 1600                   # ~400 岁
+    carry_cap: 16
+    intake_cap: 3000
+    breakthrough_len: 5
+    hear_radius: 5
+    melee_dmg: 150                   # 几乎秒杀炼气期 (160血)
+    skill_base: 24
+    spray_cost_coeff: 0.18
+  - realm: 3                         # 金丹期
+    cult_threshold: 3500
+    vit_cap: 1800
+    mp_cap: 1800
+    rest_vit_gain: 30.0
+    upkeep: 0.2
+    lifespan: 4500                   # ~1125 岁
+    carry_cap: 32
+    intake_cap: 8000
+    breakthrough_len: 7
+    hear_radius: 8
+    melee_dmg: 520                   # 几乎秒杀筑基期 (550血)
+    skill_base: 75
+    spray_cost_coeff: 0.15
+  - realm: 4                         # 元婴期
+    cult_threshold: 30000
+    vit_cap: 5500
+    mp_cap: 5500
+    rest_vit_gain: 80.0
+    upkeep: 0.1
+    lifespan: 12000                  # ~3000 岁
+    carry_cap: 64
+    intake_cap: 18000
+    breakthrough_len: 9
+    hear_radius: 12
+    melee_dmg: 1700                  # 几乎秒杀金丹期 (1800血)
+    skill_base: 220
+    spray_cost_coeff: 0.12
