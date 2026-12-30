@@ -5,93 +5,90 @@
   <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-334155.svg?style=for-the-badge" alt="简体中文"></a>
 </p>
 
-> **Status:** Research Prototype (exploratory ALife experiment; archived at a stable milestone for future iteration).
->
-> **Interactive 200-Year Replay Demo (Early Prototype):** https://abgiant.github.io/xianxia-emergence/
+A small experiment I built out of curiosity: if a cultivation ("Xianxia") world actually existed, what kind of social rules would emerge on their own?
 
-[![License: MIT No Claude](https://img.shields.io/badge/License-MIT%20No%20Claude-c93b3b.svg)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
-[![No LLM](https://img.shields.io/badge/Brain-No%20LLM%20%7C%20Pure%20ALife-0f7b82.svg)](#1-design-philosophy)
-
-An Artificial Life (ALife) and neuroevolution sandbox exploring **what social structures actually emerge in a cultivation ("Xianxia") world when you write only physics — and zero scripts**.
+There is an early-prototype 200-year replay you can open right in the browser: [Live Replay](https://abgiant.github.io/xianxia-emergence/)
 
 ---
 
-## 1. Design Philosophy
+## Why I built this
 
-Web-novel cultivation worlds are usually constrained by human moral scripts (righteous sects, demonic factions, karma, alliances). **Xianxia Emergence** strips all of that out:
+Whenever I read Xianxia web novels, I kept thinking: the sects, righteous-vs-demonic conflicts, alliances, and betrayals are all still written through human values and storytelling habits. I was curious what would actually happen if you took away the script and only kept the physics of energy and cultivation.
 
-- **Zero LLMs.** Pure Python + NumPy (plus an optional lightweight GPU World Model route).
-- **Zero hardcoded social concepts.** No sects, factions, morality, trade protocols, or scripted quests exist in the engine. If clustering, mentorship, territoriality, or conflict appear, they must emerge strictly from survival, reproduction, and energy physics.
-- **Strict energy conservation.** A single conserved quantity (`qi`) flows across terrain cells, vitality (`vit`), cultivation (`cult`), and spirit stones — audited down to `1e-12 ~ 1e-15`.
-- **Topology-only skills (no type tags).** Every world generates a 12-node directed meridian graph with polarities and dead nodes. A skill is just a path `[n_0 ... n_L]`:
-  - **Closed loop (`n_L == n_0`) → Cultivation method (功法):** draws qi inward to build cultivation.
-  - **Open path (`n_L != n_0`) → Combat art (秘法):** projects energy outward as directional/AOE damage.
-  - The engine stores **no label** saying whether a sequence is a cultivation method or a combat art; a single terminal-node mutation can flip one into the other.
+I intentionally avoided using LLMs to control the agents. LLMs are trained on human text, so they carry human values and priors baked right in — no matter how much prompt engineering you do, it is hard to escape that gravity. So I started from scratch with a pure Python + NumPy artificial life sandbox: no hardcoded sects, no morality, no quests, just energy, space, bodies, and basic signaling.
 
----
+## How the world works
 
-## 2. What Emerged (Verified) vs. What Did Not (Honest Boundaries)
+Just a few minimal physical rules:
 
-### Verified Milestones & Emergent Phenomena
-- **M1a / M1b (Meridian Lab):** Coexistence of diverse closed cultivation cycles (up to length 7), genealogy DAGs, multi-range combat arts (`R=0/1/2`), and spontaneous **method ↔ art flips** via single-node mutation.
-- **M2 (Cradle World, 20,000 ticks × 3 seeds):** Self-sustaining cultivation economy (`qi → cult → realm`), spontaneous breakthrough to **Realm 1 & 2** (with Realm 3 elders emerging in later World Model runs), cross-generation skill transmission (`teach`), bit-exact checkpoint resume, and conservation error `~4e-12`.
-- **M3 (Great Wilderness / 大荒, 2,000 agents):** Multi-basin migration, 95+ active cultivation methods and 420+ combat arts, and spatial lineage clustering (`Moran's I` up to `0.78–0.84`).
-- **World Model Route (`configs/m2_route_a.yaml`):** 12,000-tick GPU evolution with evolvable drive vectors, 5-valley spirit-vein geography, elder spirit-stone legacies, and a standalone HTML5 replay viewer (`docs/index.html`).
+- **Energy conservation:** A single conserved quantity (`qi`) flows between terrain tiles, vitality (`vit`), cultivation (`cult`), and spirit stones (audited down to `1e-12 ~ 1e-15`).
+- **No labels for skills:** Each world generates a 12-node directed meridian graph. A skill is simply a path of nodes `[n_0 ... n_L]` —
+  - If it loops back to where it started (`n_L == n_0`), it circulates inward and produces cultivation (**gongfa / cultivation method**).
+  - If it doesn't (`n_L != n_0`), it vents outward and deals directional/AOE damage (**mifa / combat art**).
+  The engine stores no tag telling an agent which is which. Sometimes a single mutation at the end of a path flips a cultivation method straight into a combat art.
+- **Brains:** Earlier versions give each agent a tiny MLP (< 4k parameters) evolved purely through survival and reproduction. Later experiments also tried a lightweight GPU world-model route (`configs/m2_route_a.yaml`).
 
-### Open Questions & Known Limitations
-- **Symbolic language did not yet emerge:** Agents hear and identify callers (mutual information `0.273` vs. `0.017` shuffled control), and referentiality trends upward across 20k ticks (`0.5% → 2.7%`), but remains far below the `10%` convention threshold. Root cause documented in [`HANDOFF_LANGUAGE.md`](HANDOFF_LANGUAGE.md): *nothing in the current physics strictly requires speaking to survive.*
-- **Performance:** M3 reached `15.9 ticks/s @ 2,000 agents` (target was `20 ticks/s`).
+## What actually happened
 
-Full audit tables, design decisions, and negative results are preserved in:
-- [`MILESTONES.md`](MILESTONES.md) — Milestone acceptance criteria & metrics
-- [`DECISIONS.md`](DECISIONS.md) — Chronological engineering & physics decisions (`D-001+`)
-- [`HANDOFF_LANGUAGE.md`](HANDOFF_LANGUAGE.md) — Standalone research note on the language emergence bottleneck
-- [`SUMMARY_AND_MIGRATION.md`](SUMMARY_AND_MIGRATION.md) — Project overview & next-step roadmap
+A few things did emerge along the way:
 
----
+- **Meridians and skills:** Multiple cultivation cycles (up to length 7) coexisted, formed lineages, and flipped between cultivation methods and combat arts via single-node mutations.
+- **Cultivation economy:** Over 20,000 ticks in the cradle world, agents formed a working loop (`qi → cult → breakthrough`), reached Realms 1 and 2 naturally (with Realm 3 elders leaving spirit-stone legacies in longer world-model runs), and passed skills across generations.
+- **Spatial clustering:** In larger 2,000-agent maps, agents spontaneously clustered along lineage/transmission lines (`Moran's I` up to `0.78–0.84`).
 
-## 3. Quick Start
+If you want the actual numbers and logs, they are all in the repo:
+- [`MILESTONES.md`](MILESTONES.md) — Acceptance results and metrics
+- [`DECISIONS.md`](DECISIONS.md) — Chronological notes on physics and parameter changes
+- [`HANDOFF_LANGUAGE.md`](HANDOFF_LANGUAGE.md) — Notes on where language emergence got stuck
+- [`SUMMARY_AND_MIGRATION.md`](SUMMARY_AND_MIGRATION.md) — Project overview
+
+## Why it's archived for now
+
+I hit a wall at **language emergence**.
+
+Agents can hear each other and tell callers apart (mutual information is well above shuffled controls), and referentiality crept up over 20,000 ticks (`0.5% → 2.7%`), but it stayed way below the `10%` threshold for a real convention. The honest reason is simple: in this world, *nothing strictly requires speaking to survive yet*.
+
+While digging into the literature, I also realized Google explored a similar direction years ago and eventually moved on after finding limited practical value. I don't think I have the ability to push this specific frontier forward in the short term, so I'm putting the project on ice for now.
+
+If you find ALife, emergence, or this setup interesting — and think you can push it further — feel free to pick it up. You can reach me at **zl2628428766@gmail.com**.
+
+## Running it locally
 
 ```bash
 git clone https://github.com/Abgiant/xianxia-emergence.git
 cd xianxia-emergence
 python3 -m pip install -r requirements.txt
 
-# Verify physics conservation & core tests
+# Physics conservation & core tests
 python3 -m pytest tests/ -q
 
-# Run a Cradle simulation (M2)
+# Cradle simulation (M2)
 python3 -m sim run --config configs/m2_cradle.yaml --seed 42 --ticks 20000 --out runs/m2_s42
 
-# Run Meridian labs (M1a / M1b)
+# Meridian labs (M1a / M1b)
 python3 -m sim lab m1a --seed 1 --ticks 12000 --out runs/m1a
 python3 -m sim lab m1b --seed 1 --ticks 12000 --out runs/m1b
 ```
 
-To inspect the pre-recorded 200-year prototype replay locally, open [`docs/index.html`](docs/index.html) directly in any browser (or visit the [GitHub Pages demo](https://abgiant.github.io/xianxia-emergence/)).
+If you just want to watch the replay, open [`docs/index.html`](docs/index.html) locally or visit the [live demo](https://abgiant.github.io/xianxia-emergence/).
 
----
-
-## 4. Repository Layout
+## Repo layout
 
 ```text
 xianxia-emergence/
-├── body/          # Agent state, 60-dim perception, skill slots
-├── brain/         # Compact MLP genome bank & lightweight World Model
-├── configs/       # YAML configs (M2 cradle, M3 wilderness, World Model route)
-├── docs/          # GitHub Pages standalone HTML5 replay viewer (index.html)
-├── meridian/      # 12-node directed meridian graph & topological path rules
-├── obs/           # Census, event logging, conservation audit
-├── sim/           # Tick engine, physics, realm table, gzipped checkpoints
-├── tests/         # Physics conservation, determinism, and system tests
-├── tools/         # Analysis, basin reports, language probe, replay builder
-└── world/         # Terrain genesis & qi diffusion grid
+├── body/          # Agent state, perception, skill slots
+├── brain/         # Tiny MLP genome bank & GPU world model
+├── configs/       # Experiment configs
+├── docs/          # GitHub Pages standalone HTML5 replay viewer
+├── meridian/      # 12-node directed meridian graph & topology rules
+├── obs/           # Stats, event logging, conservation audit
+├── sim/           # Tick engine & checkpoints
+├── tests/         # Conservation and system tests
+├── tools/         # Analysis scripts & replay builder
+└── world/         # Terrain & qi diffusion grid
 ```
 
----
+## License
 
-## 5. License
-
-Licensed under the **[MIT No Claude License (MITNC)](LICENSE)** © 2026 Abgiant.
-*(Note: Because MITNC includes an explicit exclusion of Anthropic/Claude products and workflows, it is a source-available license rather than an OSI-approved open-source license.)*
+**[MIT No Claude License (MITNC)](LICENSE)** © 2026 Abgiant.
+*(Source-available rather than OSI-approved open source: excludes Anthropic / Claude products and automated workflows from using this repository.)*
