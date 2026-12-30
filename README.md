@@ -1,5 +1,10 @@
 # Xianxia Emergence (修真界涌现模拟器)
 
+<p align="left">
+  <a href="README.md"><img src="https://img.shields.io/badge/Language-English-0f7b82.svg?style=for-the-badge" alt="English"></a>
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-334155.svg?style=for-the-badge" alt="简体中文"></a>
+</p>
+
 > **Status:** Research Prototype (exploratory ALife experiment; archived at a stable milestone for future iteration).
 >
 > **Interactive 200-Year Replay Demo (Early Prototype):** https://abgiant.github.io/xianxia-emergence/
