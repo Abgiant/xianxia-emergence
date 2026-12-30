@@ -14,8 +14,10 @@ from __future__ import annotations
 import numpy as np
 
 from body.sensing import build_sense, IN_DIM
+from body.entity_sense import build_entity_sense
 from brain.net import GenomeBank, ACTION_NAMES, softmax, sample_rows
 from brain.world_model import WorldModelBank, N_OUTCOME
+from brain.entity_cortex import EntityCortexBank
 from meridian import graph as mgraph
 from meridian.util import (kind_of, random_seq, mutate_single_node,
                            explore_mutate, explore_mutate_guided)
@@ -52,7 +54,28 @@ class Engine:
         self.tag_of_cell = np.zeros((world.size, 3), dtype=np.float64)
         self.kill_of_cell = np.zeros(world.size, dtype=np.float64)
         bcfg = cfg["brain"]
-        if str(bcfg.get("type", "mlp")) == "world_model":
+        btype = str(bcfg.get("type", "mlp"))
+        self._is_entity_cortex = False
+        if btype == "entity_cortex":
+            self.bank = EntityCortexBank(
+                self.K + 1,
+                d_model=int(bcfg.get("d_model", 96)),
+                nhead=int(bcfg.get("nhead", 4)),
+                n_layers=int(bcfg.get("n_layers", 2)),
+                d_mem=int(bcfg.get("d_mem", 64)),
+                device=bcfg.get("device", "auto"),
+                lr=float(bcfg.get("lr", 3e-4)),
+                td_gamma=float(bcfg.get("td_gamma", 0.92)),
+                causal_l1=float(bcfg.get("causal_l1", 0.01)),
+                buffer_size=int(bcfg.get("buffer_size", 16384)),
+                batch_size=int(bcfg.get("batch_size", 256)),
+                train_every=int(bcfg.get("train_every", 4)),
+                tom_enabled=bool(bcfg.get("tom_enabled", False)),
+                tom_weight=float(bcfg.get("tom_weight", 0.35)),
+            )
+            self._is_world_model = False
+            self._is_entity_cortex = True
+        elif btype == "world_model":
             self.bank = WorldModelBank(
                 IN_DIM, bcfg["hidden1"], self.K + 1,
                 init_std=bcfg["init_std"],
@@ -68,6 +91,8 @@ class Engine:
                                    init_std=bcfg["init_std"],
                                    device=bcfg.get("device", "auto"))
             self._is_world_model = False
+        self._ec_prev = {}         # aid -> (E_row, mask_row, h_row, y_row, act, dir)
+        self._ec_cycle_start = {}  # aid -> (E_start, mask_start, h_start, y_start, act, dir)
         self._wm_prev = {}  # aid -> (X_row, y_row, act, dir)
         self._wm_cycle_start = {}  # aid -> (X_start, y_start, act_start, dir_start)
         self._hit_score = {}  # aid -> combat hit/kill score this tick
@@ -234,11 +259,64 @@ class Engine:
         #    step -- as it was -- meant every snapshot saw an empty buffer: emitters
         #    paid emit_cost, receivers heard silence, and the channel had no effect.
         order = list(self.agents.keys())
-        X = build_sense(self, order)
-        self.heard = []
+        if self._is_entity_cortex:
+            E, emask = build_entity_sense(self, order)
+            self.heard = []
+            slots_now = np.array([self.slot_of[a] for a in order], dtype=np.int64) if order else np.zeros(0, dtype=np.int64)
+            h_before = self.bank.h_priv[slots_now].copy() if len(order) else np.zeros((0, self.bank.d_mem), dtype=np.float32)
+            acts, dirs, sigs = self._decide_entity(order, E, emask)
+            y_now = self._outcome_matrix(order)
+            self._hit_score.clear()
+            self._repro_ok.clear()
+            l_slots, l_ep, l_mp, l_hp, l_en, l_mn, l_hn, l_acts, l_dirs, l_dy = (
+                [], [], [], [], [], [], [], [], [], []
+            )
+            next_prev = {}
+            for i, aid in enumerate(order):
+                ag = self.agents[aid]
+                if ag.cycle is not None:
+                    if aid not in self._ec_cycle_start and aid in self._ec_prev:
+                        self._ec_cycle_start[aid] = self._ec_prev[aid]
+                    continue
+                if aid in self._ec_cycle_start:
+                    ep, mp, hp, yp, pa, pd = self._ec_cycle_start.pop(aid)
+                    l_slots.append(self.slot_of[aid])
+                    l_ep.append(ep); l_mp.append(mp); l_hp.append(hp)
+                    l_en.append(E[i]); l_mn.append(emask[i]); l_hn.append(h_before[i])
+                    l_acts.append(pa); l_dirs.append(pd)
+                    dy_row = y_now[i] - yp
+                    dy_row[5] = y_now[i, 5]; dy_row[6] = y_now[i, 6]; dy_row[7] = y_now[i, 7]
+                    l_dy.append(dy_row)
+                elif aid in self._ec_prev:
+                    ep, mp, hp, yp, pa, pd = self._ec_prev[aid]
+                    l_slots.append(self.slot_of[aid])
+                    l_ep.append(ep); l_mp.append(mp); l_hp.append(hp)
+                    l_en.append(E[i]); l_mn.append(emask[i]); l_hn.append(h_before[i])
+                    l_acts.append(pa); l_dirs.append(pd)
+                    dy_row = y_now[i] - yp
+                    dy_row[5] = y_now[i, 5]; dy_row[6] = y_now[i, 6]; dy_row[7] = y_now[i, 7]
+                    l_dy.append(dy_row)
+                next_prev[aid] = (E[i], emask[i], h_before[i], y_now[i], int(acts[i]), int(dirs[i]))
+            if l_slots:
+                self.bank.learn_step(
+                    np.array(l_slots, dtype=np.int64),
+                    np.asarray(l_ep, dtype=np.float32),
+                    np.asarray(l_mp, dtype=np.bool_),
+                    np.asarray(l_hp, dtype=np.float32),
+                    np.array(l_acts, dtype=np.int64),
+                    np.array(l_dirs, dtype=np.int64),
+                    np.asarray(l_dy, dtype=np.float32),
+                    np.asarray(l_en, dtype=np.float32),
+                    np.asarray(l_mn, dtype=np.bool_),
+                    np.asarray(l_hn, dtype=np.float32),
+                )
+            self._ec_prev = next_prev
+        else:
+            X = build_sense(self, order)
+            self.heard = []
 
-        # 3. batched forward + sampling
-        acts, dirs, sigs = self._decide(order, X)
+            # 3. batched forward + sampling
+            acts, dirs, sigs = self._decide(order, X)
 
         # World Model lifetime online learning with delayed credit for multi-tick channeling
         if self._is_world_model:
@@ -425,6 +503,34 @@ class Engine:
         a_log, d_log, s_log, mem = self.bank.forward(slots, X.astype(np.float32))
         if self._is_world_model:
             self._affordance_mask(order, a_log)
+        tau = float(self.cfg["brain"]["tau"])
+        if bool(self.cfg["brain"].get("argmax", False)):
+            acts = np.argmax(a_log, axis=1)
+            dirs = np.argmax(d_log, axis=1)
+            sigs = np.argmax(s_log, axis=1)
+        else:
+            acts = sample_rows(softmax(a_log / tau), self.rng)
+            dirs = sample_rows(softmax(d_log / tau), self.rng)
+            sigs = sample_rows(softmax(s_log / tau), self.rng)
+        for i, a in enumerate(order):
+            self.agents[a].h = mem[i].astype(np.float64)
+        allowed = self.cfg["actions"].get("allowed")
+        allowed_idx = {ACTION_NAMES.index(x) for x in allowed} if allowed else set(range(15))
+        if not self.cfg["actions"].get("allow_melee", True):
+            allowed_idx.discard(A_MELEE)
+        for i in range(n):
+            if int(acts[i]) not in allowed_idx:
+                acts[i] = A_REST
+        return acts, dirs, sigs
+
+    def _decide_entity(self, order, E, emask):
+        n = len(order)
+        if n == 0:
+            z = np.zeros(0, dtype=np.int64)
+            return z, z, z
+        slots = np.array([self.slot_of[a] for a in order], dtype=np.int64)
+        a_log, d_log, s_log, mem = self.bank.forward_batch(slots, E, emask)
+        self._affordance_mask(order, a_log)
         tau = float(self.cfg["brain"]["tau"])
         if bool(self.cfg["brain"].get("argmax", False)):
             acts = np.argmax(a_log, axis=1)

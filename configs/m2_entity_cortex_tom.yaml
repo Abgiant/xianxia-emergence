@@ -1,0 +1,16 @@
+# ============================================================
+# Stage 2: Shared Entity-Transformer Cortex + Level-1 ToM Lookahead
+# 在 Stage 1 基础上开启零作弊 1 阶换位推演 (tom_enabled: true):
+# - 仅依据可见邻居的外观特征构建对手视角估计，用共享皮层预测对手攻击/反应概率
+# - 结合自身演化生存基因，在决策前进行交互式战术避险、趁虚而入与丢石脱身评估
+# ============================================================
+_base: m2_entity_cortex.yaml
+
+physics:
+  reproduce_min_vit: 30.0
+  reproduce_cost: 20.0
+  child_vit: 20.0
+
+brain:
+  tom_enabled: true
+  tom_weight: 0.35

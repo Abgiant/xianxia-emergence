@@ -1,0 +1,28 @@
+# ============================================================
+# Stage 1: Shared Entity-Transformer Cortex + Causal Residual WM
+# 继承 m2_route_a.yaml 的全部物理守恒与修仙经济学规则，仅替换大脑底座：
+# - 共享紧凑 Entity-Transformer (~0.35M 参数, GPU 批量训练)
+# - 严格隔离个体局部实体视野 (entity_vision=4) + 私有 GRU 记忆 + 独立演化基因 g^i
+# - 因果残差解耦 + L1 稀疏门控抑制迷信行为
+# ============================================================
+_base: m2_route_a.yaml
+
+world:
+  entity_vision: 4
+
+brain:
+  type: entity_cortex
+  d_model: 96
+  nhead: 4
+  n_layers: 2
+  d_mem: 64
+  lr: 0.0005
+  td_gamma: 0.92
+  causal_l1: 0.0002
+  buffer_size: 16384
+  batch_size: 256
+  train_every: 4
+  tau: 0.25
+  no_primary_bias: true
+  mi_inherit_p: 1.0
+  device: auto
