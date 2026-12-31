@@ -91,7 +91,7 @@ realms:
     cult_threshold: 0
     vit_cap: 40
     mp_cap: 20
-    rest_vit_gain: 0.20              # 凡人吐纳几乎只回蓝、回血极微弱；唯有踏入炼气期才真正拥有强恢复力
+    rest_vit_gain: 0.60              # 凡人吐纳回血微弱（远低于炼气期 2.5），但足以维持活跃探索的凡人存活
     upkeep: 0.65
     lifespan: 240                    # ~60 岁
     carry_cap: 3

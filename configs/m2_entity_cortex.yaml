@@ -10,6 +10,9 @@ _base: m2_route_a.yaml
 world:
   entity_vision: 4
 
+physics:
+  melee_dmg_cost_ratio: 0.25
+
 brain:
   type: entity_cortex
   d_model: 96
@@ -22,7 +25,8 @@ brain:
   buffer_size: 16384
   batch_size: 256
   train_every: 4
-  tau: 0.25
+  tau: 0.06
+  ucb_c: 0.02
   no_primary_bias: true
   mi_inherit_p: 1.0
   device: auto

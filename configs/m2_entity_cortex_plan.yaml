@@ -1,0 +1,12 @@
+# ============================================================
+# Stage 3: Shared Entity-Transformer + 2-Step Latent Rollout + Level-1 ToM
+# 在 Stage 2.5 基础上开启潜空间 2 步前瞻规划 (rollout_k=4, rollout_w=0.5):
+# - 潜空间转移头 z_{t+1} = LayerNorm(z_t + f_trans(z_t, a)) 自监督训练
+# - 每回合对 Top-4 候选动作并行展开 2 步想象推演 + 末步 Q 值引导
+# - 叠加零作弊 Level-1 换位定向避险
+# ============================================================
+_base: m2_entity_cortex_tom.yaml
+
+brain:
+  rollout_k: 4
+  rollout_w: 0.5

@@ -77,12 +77,23 @@
     - **Full 15-Action Ecosystem Awakened**: **`gong=22/22` (100%)**, **`mifa=22/22` (100%)**, `hof_top5_cult` surged from `0.0` → **`[566.0, 473.7, 270.8, 220.0, 188.9]`**, `alive_kills=17`.
     - Action breakdown: `execute_2=11,264`, `execute_1=6,944`, `reproduce=4,894`, `drop=3,482`, `teach=1,045`, `give=796`, `execute_3=70`, `execute_buffer=31` — every single cultivation, combat, teaching, and resource-transfer action is now actively used under the shared Entity-Transformer + Level-1 ToM cortex!
 
+  - **Stage 2.5 (Directional Level-1 ToM Evasion + Micro-Audit)**: Wired Level-1 ToM threat avoidance into the directional head `d_log` (away-vector `(dx, dy)` scoring) and tuned mortal reproduction threshold (`30 → 26`, `cost = child_vit = 16`, strictly qi-conserved).
+    - Verified (`tools/audit_stage2_and_replay.py`, 3,500 warmup + 1,000 audit ticks): `57.1 ticks/s`, `40 passed, 2 skipped, 0 failed`, `gate=0.1708`, threat exposure doubled (`2.80% → 5.99%`), and **Move/Evade under threat flipped positive (`0.92× → 1.04×`)**.
+
+### Phase 5 — Stage 3: Batched 2-Step Latent Rollout (`configs/m2_entity_cortex_plan.yaml`)
+- **Implemented (`brain/entity_cortex.py`, `rollout_k=4`, `rollout_w=0.5`)**:
+  - Added a self-supervised residual latent transition head `z_{t+1} = LayerNorm(z_t + f_trans(z_t, a_onehot))` trained with latent consistency MSE against actual encoded `z_next`.
+  - Every tick, expands the top-4 candidate actions per agent in parallel on GPU for 2 imagined steps + bootstrapped `Q(z_2, g_i)` value, then overlays zero-cheating Level-1 ToM directional evasion.
+- **Verification (`tools/audit_stage2_and_replay.py configs/m2_entity_cortex_plan.yaml`, RTX 3060)**:
+  - Automated tests: **`41 passed, 2 skipped, 0 failed`** (`test_entity_cortex_stage3_latent_rollout` added), exact qi conservation.
+  - Throughput: **`51.8 ticks/s`** with live Entity-Transformer + 2-step latent rollout + Level-1 ToM running every tick!
+  - Micro-audit (1,000 ticks, `37,167` decisions): `gate=0.2149`, `Drop/Give under threat = 1.16×` (`5.35%` vs `4.62%` base), `Move/Evade = 1.00×`.
+
 ---
 
 ## 3. Roadmap (Next Stages)
 
-- **Stage 2.5 (Visual Replay & Deep Behavioral Audit)**: Record a 10,000+ tick flagship run of Stage 2.4 (`m2_entity_cortex_tom.yaml`), build a standalone `viewer/xiuzhen_replay.html`, and quantitatively measure bloodless deterrence, channeling-gank rates, and `drop`/`give` ransom events vs `WorldModelBank v2`.
-- **Stage 3 (Hierarchical Slow-Timescale Planning)**: Add a coarse-grained strategic goal layer (every 20–30 ticks) for long-horizon cultivation, migration, and revenge.
+- **Stage 3.1 (Longer Horizon Convergence & GitHub Pages Demo)**: Train the latent transition head over 20,000+ ticks (so 2-step imagined rollouts reach low latent prediction error), then export an updated standalone HTML5 replay (`docs/index.html`) and refresh `README.md`.
 - **Stage 3 (Hierarchical Slow-Timescale Planning)**: Add a coarse-grained strategic goal layer (every 20–30 ticks) for long-horizon cultivation, migration, and revenge.
 
 ---
@@ -96,3 +107,20 @@ E:\conda-envs\xiuzhen\python.exe -m pytest tests -q
 # Quick 300-tick GPU smoke test for Stage 1 Entity-Transformer Cortex
 E:\conda-envs\xiuzhen\python.exe -c "import time; from sim.config import load; from sim.engine import Engine; cfg = load('configs/m2_entity_cortex.yaml'); cfg['obs']['events']=False; cfg['obs']['lang_log']=False; eng = Engine(cfg, seed=42); [eng.spawn_at_random(cfg['physics']['init_agent_vit']) for _ in range(cfg['init']['population'])]; t0=time.perf_counter(); eng.run(300); dt=time.perf_counter()-t0; print(f'device={eng.bank.device} params={eng.net_params_count()} tps={300/dt:.1f} mse={eng.bank.last_mse:.5f} gate={eng.bank.last_gate_mean:.4f}')"
 ```
+
+
+### Phase 5.1: Surgical Root-Cause Diagnosis & Stage 3.1 15,000-Tick Flagship Run (2026-12-30)
+
+- **Root-Cause Audit**: Identified 6 concrete bottlenecks neutralizing earlier Stage 2–3 gains:
+  1. **Survivorship bias**: Fatal transitions (`done=1`) were dropped before entering replay, so the cortex never saw death penalties.
+  2. **Illegal-action rollout waste**: `_affordance_mask` ran *after* `forward_batch`, while `ucb_c=0.6` gave untried illegal actions `+0.60` bonus, hijacking Top-K rollout and forcing newborns to spam `execute_explore` until self-destruct (`63.3%` skill deaths).
+  3. **Action-direction decoupling**: `f_trans` lacked `dir`, `f_dir/q_dir` trained on directionless actions (`REST`/`EX1`/`REPRO`), and wilderness cells (`score <= 0.25`) dropped all resource tokens.
+  4. **Hardcoded ToM bias**: Replaced manual `a_log`/`d_log` heuristics with opponent attack probability `p_b_atk` fed directly into `step_latent(z, a, d, p_b_atk)`.
+  5. **Target Q stability**: Added Polyak-averaged `target_net` (`ema=0.02`) + masked `Q_next.max` + `(1 - done)` terminal mask.
+  6. **Melee energy loophole**: Added realm-scaled `melee_dmg_cost_ratio: 0.25` (conserving qi strictly) so high-realm melee obeys the same energy economics as Mifa.
+- **Calibration**: Lowered `ucb_c: 0.6 -> 0.02`, `tau: 0.25 -> 0.06`, restored healthy reproduction thresholds (`34/20/20`), and relaxed mortal `rest_vit_gain: 0.20 -> 0.60` (still far below Qi-Refining `2.5` and Foundation `10.0`).
+- **15,000-Tick Flagship Run (`configs/m2_entity_cortex_plan.yaml`, `seed=42`, RTX 3060, `46.7 ticks/s`)**:
+  - **Realm 3 (Golden Core / 金丹期) emerged**: Hall-of-Fame Top-5 cultivation reached `[8668.8, 6839.6, 5216.4, 5086.1, 4251.0]` (15× higher than Stage 2.4's `566.0`).
+  - **Extinction-guard interventions dropped 27×**: `269 -> 10` over 15,000 ticks; `gong=100%`, `teach=5.0%`, `attack_melee` dropped from `10.4% -> 0.8%`.
+  - **World-model convergence**: `MSE = 0.00422` (48× lower than `WorldModelBank`'s `0.205`), `trans_mse = 0.00250`, strict qi conservation passed at tick 16,000 (`41 passed, 2 skipped, 0 failed`).
+  - **Zero-bias behavioral audit (1,000 ticks)**: `Drop/Give under threat = 1.49×` (`48.50%` vs `32.48%` base, `437/901`). `Move/Evade` remains `0.86×` (open target for future spatial-escape / strategic-layer work).

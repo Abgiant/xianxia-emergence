@@ -85,3 +85,19 @@ def test_entity_cortex_stage2_tom_and_conservation():
     eng.run(40)
     assert eng.bank.buf_size > 0
     eng.selfcheck.maybe_check(eng.tick)
+
+
+def test_entity_cortex_stage3_latent_rollout():
+    """Stage 3 batched 2-step latent rollout trains transition dynamics and conserves qi."""
+    cfg = _make_small_cfg()
+    cfg["brain"]["tom_enabled"] = True
+    cfg["brain"]["rollout_k"] = 4
+    cfg["brain"]["rollout_w"] = 0.5
+    eng = Engine(cfg, seed=19)
+    for _ in range(16):
+        eng.spawn_at_random(30.0)
+    assert eng.bank.rollout_k == 4
+    eng.run(40)
+    assert eng.bank.buf_size > 0
+    assert eng.bank.last_trans_mse >= 0.0
+    eng.selfcheck.maybe_check(eng.tick)

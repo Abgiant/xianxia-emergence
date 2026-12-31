@@ -117,12 +117,12 @@ def build_entity_sense(engine, order, vis=None):
                     mask[i, slot] = False
                     n_other += 1
 
-            # Track high-value local resource cells (stones, veins, or high free_qi)
+            # Track high-value local resource cells (stones, veins, or free_qi gradient)
             q_val = float(fq[yy, xx])
             s_val = float(st[yy, xx])
             v_flag = 1.0 if (vein is not None and vein[yy, xx] == 1) else 0.0
             score = q_val / 200.0 + s_val * 0.5 + v_flag * 1.5
-            if score > 0.25:
+            if score > 0.0:
                 if len(best_res) < MAX_RES:
                     best_res.append((score, dy, dx, q_val, s_val, v_flag))
                     if len(best_res) == MAX_RES:

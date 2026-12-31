@@ -7,10 +7,11 @@
 _base: m2_entity_cortex.yaml
 
 physics:
-  reproduce_min_vit: 30.0
+  ambient_gain: 0.95
+  reproduce_min_vit: 34.0
   reproduce_cost: 20.0
   child_vit: 20.0
 
 brain:
   tom_enabled: true
-  tom_weight: 0.35
+  tom_weight: 0.55

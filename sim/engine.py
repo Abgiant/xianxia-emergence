@@ -72,6 +72,9 @@ class Engine:
                 train_every=int(bcfg.get("train_every", 4)),
                 tom_enabled=bool(bcfg.get("tom_enabled", False)),
                 tom_weight=float(bcfg.get("tom_weight", 0.35)),
+                ucb_c=float(bcfg.get("ucb_c", 0.6)),
+                rollout_k=int(bcfg.get("rollout_k", 0)),
+                rollout_w=float(bcfg.get("rollout_w", 0.5)),
             )
             self._is_world_model = False
             self._is_entity_cortex = True
@@ -91,8 +94,9 @@ class Engine:
                                    init_std=bcfg["init_std"],
                                    device=bcfg.get("device", "auto"))
             self._is_world_model = False
-        self._ec_prev = {}         # aid -> (E_row, mask_row, h_row, y_row, act, dir)
-        self._ec_cycle_start = {}  # aid -> (E_start, mask_start, h_start, y_start, act, dir)
+        self._ec_prev = {}         # aid -> (E_row, mask_row, h_row, y_row, act, dir, p_b_atk)
+        self._ec_cycle_start = {}  # aid -> (E_start, mask_start, h_start, y_start, act, dir, p_b_atk)
+        self._ec_dead_transitions = []  # list of (slot, ep, mp, hp, pa, pd, dy_dead, pb)
         self._wm_prev = {}  # aid -> (X_row, y_row, act, dir)
         self._wm_cycle_start = {}  # aid -> (X_start, y_start, act_start, dir_start)
         self._hit_score = {}  # aid -> combat hit/kill score this tick
@@ -264,12 +268,14 @@ class Engine:
             self.heard = []
             slots_now = np.array([self.slot_of[a] for a in order], dtype=np.int64) if order else np.zeros(0, dtype=np.int64)
             h_before = self.bank.h_priv[slots_now].copy() if len(order) else np.zeros((0, self.bank.d_mem), dtype=np.float32)
-            acts, dirs, sigs = self._decide_entity(order, E, emask)
+            legal_now = self._compute_legal_mask(order)
+            acts, dirs, sigs = self._decide_entity(order, E, emask, legal_now)
+            pb_now = self.bank.last_p_b_atk[slots_now].copy() if len(order) else np.zeros(0, dtype=np.float32)
             y_now = self._outcome_matrix(order)
             self._hit_score.clear()
             self._repro_ok.clear()
-            l_slots, l_ep, l_mp, l_hp, l_en, l_mn, l_hn, l_acts, l_dirs, l_dy = (
-                [], [], [], [], [], [], [], [], [], []
+            l_slots, l_ep, l_mp, l_hp, l_en, l_mn, l_hn, l_acts, l_dirs, l_dy, l_done, l_legn, l_pb = (
+                [], [], [], [], [], [], [], [], [], [], [], [], []
             )
             next_prev = {}
             for i, aid in enumerate(order):
@@ -279,7 +285,7 @@ class Engine:
                         self._ec_cycle_start[aid] = self._ec_prev[aid]
                     continue
                 if aid in self._ec_cycle_start:
-                    ep, mp, hp, yp, pa, pd = self._ec_cycle_start.pop(aid)
+                    ep, mp, hp, yp, pa, pd, pb_p = self._ec_cycle_start.pop(aid)
                     l_slots.append(self.slot_of[aid])
                     l_ep.append(ep); l_mp.append(mp); l_hp.append(hp)
                     l_en.append(E[i]); l_mn.append(emask[i]); l_hn.append(h_before[i])
@@ -287,8 +293,9 @@ class Engine:
                     dy_row = y_now[i] - yp
                     dy_row[5] = y_now[i, 5]; dy_row[6] = y_now[i, 6]; dy_row[7] = y_now[i, 7]
                     l_dy.append(dy_row)
+                    l_done.append(0.0); l_legn.append(legal_now[i]); l_pb.append(pb_p)
                 elif aid in self._ec_prev:
-                    ep, mp, hp, yp, pa, pd = self._ec_prev[aid]
+                    ep, mp, hp, yp, pa, pd, pb_p = self._ec_prev[aid]
                     l_slots.append(self.slot_of[aid])
                     l_ep.append(ep); l_mp.append(mp); l_hp.append(hp)
                     l_en.append(E[i]); l_mn.append(emask[i]); l_hn.append(h_before[i])
@@ -296,7 +303,19 @@ class Engine:
                     dy_row = y_now[i] - yp
                     dy_row[5] = y_now[i, 5]; dy_row[6] = y_now[i, 6]; dy_row[7] = y_now[i, 7]
                     l_dy.append(dy_row)
-                next_prev[aid] = (E[i], emask[i], h_before[i], y_now[i], int(acts[i]), int(dirs[i]))
+                    l_done.append(0.0); l_legn.append(legal_now[i]); l_pb.append(pb_p)
+                next_prev[aid] = (E[i], emask[i], h_before[i], y_now[i], int(acts[i]), int(dirs[i]), float(pb_now[i]))
+            # Include terminal death transitions from last tick so cortex learns fatal risks!
+            if self._ec_dead_transitions:
+                ones_leg = np.ones(15, dtype=np.bool_)
+                for d_slot, ep, mp, hp, pa, pd, dy_dead, pb_p in self._ec_dead_transitions:
+                    l_slots.append(d_slot)
+                    l_ep.append(ep); l_mp.append(mp); l_hp.append(hp)
+                    l_en.append(ep); l_mn.append(mp); l_hn.append(hp)
+                    l_acts.append(pa); l_dirs.append(pd)
+                    l_dy.append(dy_dead)
+                    l_done.append(1.0); l_legn.append(ones_leg); l_pb.append(pb_p)
+                self._ec_dead_transitions.clear()
             if l_slots:
                 self.bank.learn_step(
                     np.array(l_slots, dtype=np.int64),
@@ -309,6 +328,9 @@ class Engine:
                     np.asarray(l_en, dtype=np.float32),
                     np.asarray(l_mn, dtype=np.bool_),
                     np.asarray(l_hn, dtype=np.float32),
+                    done=np.asarray(l_done, dtype=np.float32),
+                    next_legal=np.asarray(l_legn, dtype=np.bool_),
+                    p_b_atk=np.asarray(l_pb, dtype=np.float32),
                 )
             self._ec_prev = next_prev
         else:
@@ -444,9 +466,12 @@ class Engine:
             Y[i, 7] = 1.0 if aid in self._repro_ok else 0.0
         return Y
 
-    def _affordance_mask(self, order, a_log):
-        """Mask out physically impossible/empty no-op actions (e.g. empty skill slot,
-        consuming 0 stones) so the World Model chooses among real physical actions."""
+    def _compute_legal_mask(self, order):
+        """Return (N, 15) boolean mask where True = physically legal action."""
+        n = len(order)
+        legal = np.ones((n, 15), dtype=np.bool_)
+        if n == 0:
+            return legal
         W = self.world
         P = self.cfg["physics"]
         repro_min = float(P["reproduce_min_vit"])
@@ -457,26 +482,25 @@ class Engine:
             vc = float(self.rt.vit_cap[ag.realm])
             mc = float(self.rt.mp_cap[ag.realm])
             if ag.vit >= vc * 0.95 and (not bool(P.get("separate_mp", False)) or ag.mp >= mc * 0.95):
-                a_log[i, A_REST] = -1e9
+                legal[i, A_REST] = False
             if ag.skills[0].seq is None:
-                a_log[i, A_EX1] = -1e9
+                legal[i, A_EX1] = False
             if ag.skills[1].seq is None:
-                a_log[i, A_EX2] = -1e9
+                legal[i, A_EX2] = False
             if ag.skills[2].seq is None:
-                a_log[i, A_EX3] = -1e9
+                legal[i, A_EX3] = False
             if ag.skills[4].seq is None:
-                a_log[i, A_EBUF] = -1e9
+                legal[i, A_EBUF] = False
             if W.stones[y, x] <= 0 or ag.stones >= int(self.rt.carry_cap[ag.realm]):
-                a_log[i, A_PICK] = -1e9
+                legal[i, A_PICK] = False
             if ag.stones <= 0:
-                a_log[i, A_DROP] = -1e9
-                a_log[i, A_GIVE] = -1e9
-                a_log[i, A_CONSUME] = -1e9
+                legal[i, A_DROP] = False
+                legal[i, A_GIVE] = False
+                legal[i, A_CONSUME] = False
             if W.free_qi[y, x] < comp_in:
-                a_log[i, A_COMPRESS] = -1e9
+                legal[i, A_COMPRESS] = False
             if ag.vit < repro_min:
-                a_log[i, A_REPRO] = -1e9
-            # Check if any adjacent cell has an agent or vein
+                legal[i, A_REPRO] = False
             has_adj_agent = False
             has_adj_vein = False
             for dy, dx in DIRV:
@@ -487,12 +511,19 @@ class Engine:
                     if W.vein_mask[nc[0], nc[1]] == 1:
                         has_adj_vein = True
             if not has_adj_agent:
-                a_log[i, A_GIVE] = -1e9
-                a_log[i, A_TEACH] = -1e9
+                legal[i, A_GIVE] = False
+                legal[i, A_TEACH] = False
                 if not has_adj_vein:
-                    a_log[i, A_MELEE] = -1e9
+                    legal[i, A_MELEE] = False
             elif ag.skills[0].seq is None:
-                a_log[i, A_TEACH] = -1e9
+                legal[i, A_TEACH] = False
+        return legal
+
+    def _affordance_mask(self, order, a_log):
+        """Mask out physically impossible/empty no-op actions (e.g. empty skill slot,
+        consuming 0 stones) so the World Model chooses among real physical actions."""
+        legal = self._compute_legal_mask(order)
+        a_log[~legal] = -1e9
 
     def _decide(self, order, X):
         n = len(order)
@@ -523,14 +554,15 @@ class Engine:
                 acts[i] = A_REST
         return acts, dirs, sigs
 
-    def _decide_entity(self, order, E, emask):
+    def _decide_entity(self, order, E, emask, legal_mask=None):
         n = len(order)
         if n == 0:
             z = np.zeros(0, dtype=np.int64)
             return z, z, z
         slots = np.array([self.slot_of[a] for a in order], dtype=np.int64)
-        a_log, d_log, s_log, mem = self.bank.forward_batch(slots, E, emask)
-        self._affordance_mask(order, a_log)
+        if legal_mask is None:
+            legal_mask = self._compute_legal_mask(order)
+        a_log, d_log, s_log, mem = self.bank.forward_batch(slots, E, emask, legal_mask=legal_mask)
         tau = float(self.cfg["brain"]["tau"])
         if bool(self.cfg["brain"].get("argmax", False)):
             acts = np.argmax(a_log, axis=1)
@@ -1540,9 +1572,20 @@ class Engine:
             self._vit_dec(ag, P["melee_whiff_cost"])
             ag.last_action_ok = False
             return
-        self._vit_dec(ag, P["melee_cost"])
         target = self.agents[tgt]
         D = self.rt.melee_dmg[ag.realm] * (P["melee_falloff"] ** max(0, target.realm - ag.realm))
+        dmg_ratio = float(P.get("melee_dmg_cost_ratio", 0.0) or 0.0)
+        if dmg_ratio > 0.0:
+            m_cost = max(float(P["melee_cost"]), D * dmg_ratio)
+            if bool(P.get("separate_mp", False)) and ag.mp > 0.0:
+                paid = self._mp_dec(ag, m_cost)
+                rem = m_cost - paid
+                if rem > 1e-9:
+                    self._vit_dec(ag, rem)
+            else:
+                self._vit_dec(ag, m_cost)
+        else:
+            self._vit_dec(ag, P["melee_cost"])
         got = self._hurt(target, D, "melee", killer=ag.aid)
         self.stats.on_melee(ag, got > 0)
         if got > 0:
@@ -1680,6 +1723,22 @@ class Engine:
                     k_ag.kills += 1
                     self._cell_meta_update(k_ag)
             self._hall_update(ag)
+            if self._is_entity_cortex:
+                d_slot = self.slot_of.get(aid)
+                rec = self._ec_cycle_start.pop(aid, None)
+                if rec is None:
+                    rec = self._ec_prev.pop(aid, None)
+                else:
+                    self._ec_prev.pop(aid, None)
+                if d_slot is not None and rec is not None:
+                    ep, mp, hp, yp, pa, pd, pb_p = rec
+                    dy_dead = np.zeros(N_OUTCOME, dtype=np.float32)
+                    dy_dead[0] = -float(yp[0]) - 1.5
+                    dy_dead[1] = -float(yp[1])
+                    dy_dead[2] = -min(1.5, float(yp[2]))
+                    dy_dead[4] = -float(yp[4])
+                    dy_dead[5] = -1.0 if mode in ("mi", "melee", "skill") else 0.0
+                    self._ec_dead_transitions.append((int(d_slot), ep, mp, hp, pa, pd, dy_dead, pb_p))
             W.occ[ag.pos] = -1
             self.occ_agent[ag.pos] = -1
             self.realm_of_cell[ag.pos] = -1

@@ -29,7 +29,8 @@ from brain.net import ACTION_NAMES
 
 
 def main():
-    cfg = load("configs/m2_entity_cortex_tom.yaml")
+    cfg_path = sys.argv[1] if len(sys.argv) > 1 else "configs/m2_entity_cortex_tom.yaml"
+    cfg = load(cfg_path)
     cfg["obs"]["events"] = False
     cfg["obs"]["lang_log"] = False
 

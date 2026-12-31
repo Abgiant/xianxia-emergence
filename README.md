@@ -26,7 +26,7 @@ Just a few minimal physical rules:
   - If it loops back to where it started (`n_L == n_0`), it circulates inward and produces cultivation (**gongfa / cultivation method**).
   - If it doesn't (`n_L != n_0`), it vents outward and deals directional/AOE damage (**mifa / combat art**).
   The engine stores no tag telling an agent which is which. Sometimes a single mutation at the end of a path flips a cultivation method straight into a combat art.
-- **Brains:** Earlier versions give each agent a tiny MLP (< 4k parameters) evolved purely through survival and reproduction. Later experiments also tried a lightweight GPU world-model route (`configs/m2_route_a.yaml`).
+- **Brains:** Evolved across three generations — (1) per-agent tiny MLP (< 4k params), (2) per-agent lightweight GPU world model (`configs/m2_route_a.yaml`), and (3) a **Shared Entity-Centric Transformer Cortex** (~0.3M params on GPU, `configs/m2_entity_cortex_plan.yaml`) with strict per-agent information isolation (local entity vision + private GRU memory + evolvable 9-dim drive genes), causal residual world modeling, terminal death-transition learning, zero-cheating Level-1 Theory of Mind (`p_b_atk`), and batched 2-step latent rollout over legal actions.
 
 ## What actually happened
 
@@ -36,7 +36,10 @@ A few things did emerge along the way:
 - **Cultivation economy:** Over 20,000 ticks in the cradle world, agents formed a working loop (`qi → cult → breakthrough`), reached Realms 1 and 2 naturally (with Realm 3 elders leaving spirit-stone legacies in longer world-model runs), and passed skills across generations.
 - **Spatial clustering:** In larger 2,000-agent maps, agents spontaneously clustered along lineage/transmission lines (`Moran's I` up to `0.78–0.84`).
 
+- **Non-LLM Relational Reasoning & Planning (Stage 1–3.1):** Replacing independent 8k-param MLPs with a shared Entity-Centric Transformer + causal residual WM + death-transition learning + Level-1 ToM + 2-step latent rollout (`configs/m2_entity_cortex_plan.yaml`) cut physical prediction error `MSE` by 48× (`0.205 → 0.00422`, `trans_mse = 0.00250`) at `46.7 ticks/s` on a single RTX 3060. Over a 15,000-tick run (`seed=42`, strict qi conservation), **Realm 3 (Golden Core) cultivators emerged** (Hall-of-Fame Top-5 cultivation `[8668.8, 6839.6, 5216.4, 5086.1, 4251.0]`), all 15 actions awakened naturally (`teach = 5.0%`, `execute_1 = 10.4%`, `melee` dropped from `10.4%` to `0.8%`), and with **zero hardcoded behavioral biases**, agents spontaneously dropped/gave spirit stones under threat at **`1.49×`** the baseline rate (`48.50%` vs `32.48%`, `437/901`).
+
 If you want the actual numbers and logs, they are all in the repo:
+- [`DEVLOG.md`](DEVLOG.md) — Full engineering log of the Entity-Transformer, ToM, and Latent Rollout upgrades
 - [`MILESTONES.md`](MILESTONES.md) — Acceptance results and metrics
 - [`DECISIONS.md`](DECISIONS.md) — Chronological notes on physics and parameter changes
 - [`HANDOFF_LANGUAGE.md`](HANDOFF_LANGUAGE.md) — Notes on where language emergence got stuck
@@ -61,6 +64,9 @@ python3 -m pip install -r requirements.txt
 
 # Physics conservation & core tests
 python3 -m pytest tests/ -q
+
+# Shared Entity-Transformer + ToM + 2-step Latent Rollout (Stage 3.1, GPU)
+python3 -m sim run --config configs/m2_entity_cortex_plan.yaml --seed 42 --ticks 15000 --out runs/stage3_s42
 
 # Cradle simulation (M2)
 python3 -m sim run --config configs/m2_cradle.yaml --seed 42 --ticks 20000 --out runs/m2_s42
