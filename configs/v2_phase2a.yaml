@@ -1,0 +1,52 @@
+# ============================================================
+# v2.0 Phase 2A: 生命代谢重构 + 并行主动灵盾 + 真·指数级神识 + 双向护法
+# - 96x96 盆地山谷舞台（120 初始 / 200 上限）
+# - 灵血转化（mp > 45% 自动 1:1 补满气血）+ 并行 2 维主动护盾姿态头（同境/跨境皆生效）
+# - 指数级神识半径 [2, 4, 8, 16, 32]（169x 面积跃迁）+ 全局统一坐标归一化 + 四向灵气梯度
+# - 双向护法分润（protector_share: 0.15 < bond_resonance_bonus: 0.35）+ 对称声望 benevolence
+# - 功法稀缺与玉简掉落按约定暂不开启
+# ============================================================
+_base: m2_entity_cortex_stage5.yaml
+
+world:
+  h: 96
+  w: 96
+  terrain: basins
+  basins: 5
+  corridor_width: 2
+  peaks: 4
+  stones_per_peak: 5
+  center_exclude_r: 10
+  center_eye_rate: 22.0
+  basin_eye_rate: 14.0
+
+physics:
+  qi_to_vit_enabled: true
+  qi_to_vit_threshold: 0.45
+  qi_to_vit_rate: 0.08
+  active_shield_enabled: true
+  shield_same_absorb: 0.70
+  shield_leak: 0.30
+  shield_max_absorb: 0.96
+  shield_mp_ratio: 0.80
+  shield_upkeep_frac: 0.01
+  shield_interrupt_vit_frac: 0.03
+  balanced_rest: true
+  breakthrough_vit_surge: true
+  breakthrough_surge_frac: 0.60
+  bond_resonance_bonus: 0.35
+  protector_share: 0.15
+  ambient_crowd_penalty: 0.12
+
+init:
+  population: 120
+
+evolution:
+  max_pop: 200
+
+realms:
+  - {realm: 0, cult_threshold: 0,     vit_cap: 40,   mp_cap: 20,   rest_vit_gain: 2.0,   upkeep: 0.65, lifespan: 180,   carry_cap: 3,  intake_cap: 120,   breakthrough_len: null, hear_radius: 2,  sense_radius: 2,  melee_dmg: 6,    skill_base: 1,   spray_cost_coeff: 0.30}
+  - {realm: 1, cult_threshold: 80,    vit_cap: 160,  mp_cap: 160,  rest_vit_gain: 8.0,   upkeep: 0.40, lifespan: 650,   carry_cap: 8,  intake_cap: 800,   breakthrough_len: 3,    hear_radius: 4,  sense_radius: 4,  melee_dmg: 45,   skill_base: 8,   spray_cost_coeff: 0.22}
+  - {realm: 2, cult_threshold: 600,   vit_cap: 550,  mp_cap: 550,  rest_vit_gain: 25.0,  upkeep: 0.35, lifespan: 1600,  carry_cap: 16, intake_cap: 3000,  breakthrough_len: 5,    hear_radius: 6,  sense_radius: 8,  melee_dmg: 150,  skill_base: 24,  spray_cost_coeff: 0.18}
+  - {realm: 3, cult_threshold: 3500,  vit_cap: 1800, mp_cap: 1800, rest_vit_gain: 85.0,  upkeep: 0.20, lifespan: 4500,  carry_cap: 32, intake_cap: 8000,  breakthrough_len: 7,    hear_radius: 9,  sense_radius: 16, melee_dmg: 520,  skill_base: 75,  spray_cost_coeff: 0.15}
+  - {realm: 4, cult_threshold: 30000, vit_cap: 5500, mp_cap: 5500, rest_vit_gain: 250.0, upkeep: 0.10, lifespan: 12000, carry_cap: 64, intake_cap: 18000, breakthrough_len: 9,    hear_radius: 13, sense_radius: 32, melee_dmg: 1700, skill_base: 220, spray_cost_coeff: 0.12}

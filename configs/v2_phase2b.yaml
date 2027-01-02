@@ -1,0 +1,32 @@
+# ============================================================
+# v2.0 Phase 2B: 多样物理地形 + 零新动作打铁铸器与法宝分工闭环
+# - 继承 Phase 2A（96x96 舞台、灵血转化、并行主动灵盾、指数神识 [2,4,8,16,32]、双向护法）
+# - 新增三大独立地形层：迷雾瘴林(mist)、外围玄铁矿脉(ore)、寒炎绝地(hazard)
+# - 零新动作铸器：矿脉格上执行 A_COMPRESS 即为引气铸器，积累不可抢劫的 forge_prof 专精
+# - 固态守恒灵器：固定封存 80 灵气，提升攻伐/破盾与降低开盾耗蓝，耐久耗尽归地，死后掉落可 A_PICK / A_GIVE
+# - 普通地块 A_COMPRESS 启用凝石提纯专精 compress_prof（直接入包，严格守恒）
+# ============================================================
+_base: v2_phase2a.yaml
+
+world:
+  mist_patches: 3
+  mist_radius: 6
+  mist_self_factor: 0.50
+  mist_target_factor: 0.35
+  mist_mp_drain: 0.35
+  ore_patches: 4
+  ore_radius: 5
+  hazard_patches: 2
+  hazard_radius: 5
+  hazard_qi_boost: 220.0
+  hazard_dmg: 4.5
+
+physics:
+  forging_enabled: true
+  artifact_energy: 80.0
+  forge_overhead: 80.0
+  forge_max_saving: 0.75
+  forge_prof_lr: 0.12
+  compress_max_saving: 0.75
+  compress_prof_lr: 0.08
+  compress_to_bag: true

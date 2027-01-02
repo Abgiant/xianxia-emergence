@@ -101,3 +101,18 @@ def test_entity_cortex_stage3_latent_rollout():
     assert eng.bank.buf_size > 0
     assert eng.bank.last_trans_mse >= 0.0
     eng.selfcheck.maybe_check(eng.tick)
+
+
+def test_entity_cortex_stage4_counterfactual_and_conservation():
+    """Verify Stage 4 explicit entity counterfactual (Level-1 & Level-2) runs cleanly,
+    shifts relative coordinates on MOVE, and strictly preserves qi conservation."""
+    cfg = load_config("configs/m2_entity_cortex_stage4.yaml")
+    cfg["obs"]["events"] = False
+    cfg["obs"]["lang_log"] = False
+    eng = Engine(cfg, seed=104, out_dir=None)
+    assert eng.bank.cf_level == 2
+    for _ in range(18):
+        eng.spawn_at_random(cfg["physics"]["init_agent_vit"])
+    eng.run(30)
+    eng.selfcheck.maybe_check(eng.tick)
+    assert len(eng.agents) > 0

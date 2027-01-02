@@ -35,6 +35,14 @@ class SelfCheck:
         vit = sum(ag.vit for ag in e.agents.values())
         mp = sum(getattr(ag, "mp", 0.0) for ag in e.agents.values())
         cult = sum(ag.cult for ag in e.agents.values())
+        art_world = sum(
+            float(a["e"]) for lst in getattr(W, "artifacts", {}).values() for a in lst
+        )
+        art_agents = sum(
+            (float(ag.weapon["e"]) if getattr(ag, "weapon", None) is not None else 0.0)
+            + (float(ag.spare_weapon["e"]) if getattr(ag, "spare_weapon", None) is not None else 0.0)
+            for ag in e.agents.values()
+        )
         if bool(e.cfg["physics"].get("stone_tiers", False)):
             vals = e.cfg["physics"].get("stone_tier_values", [20.0, 60.0, 180.0])
             world_st_qi = float(
@@ -46,9 +54,9 @@ class SelfCheck:
                 ag.stone_tiers[0] * vals[0] + ag.stone_tiers[1] * vals[1] + ag.stone_tiers[2] * vals[2]
                 for ag in e.agents.values()
             )
-            return float(W.free_qi.sum()) + world_st_qi + vit + mp + cult + carried_st_qi
+            return float(W.free_qi.sum()) + world_st_qi + vit + mp + cult + carried_st_qi + art_world + art_agents
         carried_stones = sum(ag.stones for ag in e.agents.values())
-        return W.total_qi() + vit + mp + cult + carried_stones * W.stone_value
+        return W.total_qi() + vit + mp + cult + carried_stones * W.stone_value + art_world + art_agents
 
     def maybe_check(self, tick):
         e = self.engine

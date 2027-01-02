@@ -124,3 +124,20 @@ E:\conda-envs\xiuzhen\python.exe -c "import time; from sim.config import load; f
   - **Extinction-guard interventions dropped 27×**: `269 -> 10` over 15,000 ticks; `gong=100%`, `teach=5.0%`, `attack_melee` dropped from `10.4% -> 0.8%`.
   - **World-model convergence**: `MSE = 0.00422` (48× lower than `WorldModelBank`'s `0.205`), `trans_mse = 0.00250`, strict qi conservation passed at tick 16,000 (`41 passed, 2 skipped, 0 failed`).
   - **Zero-bias behavioral audit (1,000 ticks)**: `Drop/Give under threat = 1.49×` (`48.50%` vs `32.48%` base, `437/901`). `Move/Evade` remains `0.86×` (open target for future spatial-escape / strategic-layer work).
+
+
+### Phase 6 — Stage 4/5 & World v2.0 (Phase 2A & 2B) (2026-12-31 ~ 2027-01-02)
+
+- **Stage 4–5 (`brain/counterfactual.py`, `configs/m2_entity_cortex_stage4.yaml`, `configs/m2_entity_cortex_stage5.yaml`)**:
+  - Added explicit entity-level counterfactual transition and zero-cheating perspective flipping (Level-1 & Level-2 recursive reasoning) plus a slow-timescale strategic intent layer.
+- **World v2.0 Phase 2A (`configs/v2_phase2a.yaml`, `tests/test_v2_phase2a.py`)**:
+  - Rebuilt vitality/mana metabolism with qi-to-vit auto-recovery and a parallel 2-way active shield stance.
+  - Upgraded spiritual sense to exponential realm-scaled perception radii with unified distance scaling and 4-way local qi gradients.
+  - Added mutual protector resonance sharing and symmetrical benevolence cues.
+- **World v2.0 Phase 2B (`configs/v2_phase2b.yaml`, `tests/test_v2_phase2b.py`)**:
+  - Added distinct physical terrain layers: mist forests (sense attenuation), outer ore veins, and high-qi/high-danger hazard zones.
+  - Added contextual ore forging & stone compression specialization with strictly energy-conserved solid-qi weapons/artifacts (durability decay + drop on death).
+  - Updated standalone HTML5 replay (`docs/index.html`) to v2.0.
+- **Current Research Pivot (Active)**:
+  - Observed that reactive/short-horizon brains still hit a behavioral ceiling ("clever animal ecology" rather than long-horizon strategic society).
+  - Next experimental track: testing whether a native, zero-human-prior Event-Stream Small Language Model (SLM) trained from scratch on world event streams can pass single-agent OOD long-memory & delayed-gratification tests, before coupling it as System 2 with the fast World Model (System 1).

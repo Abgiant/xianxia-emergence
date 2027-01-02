@@ -1,0 +1,19 @@
+# ============================================================
+# Stage 4: Structured Entity-Level Counterfactual World Model + Level-2 Recursive ToM
+# 彻底替代黑箱潜空间拟合与短视 Top-4 剪枝：
+# - 显式实体状态推演 E_0 -> E_1 -> E_2（精确移动坐标变换 + 可观测战斗结果）
+# - 取消 Top-4 初筛：对全部 4 个移动方向 + 全部 14 个非移动动作并行反事实推演
+# - Level-1 零作弊换位推演（弱者预判强者攻击致死风险）
+# - Level-2 递归威慑推演（强者预判击杀立威后旁观弱者撤离核心区）
+# - 长程视野 td_gamma: 0.985 + rollout_w: 0.80（以推演长期回报为主导）
+# ============================================================
+_base: m2_entity_cortex_tom.yaml
+
+physics:
+  ambient_crowd_penalty: 0.15
+
+brain:
+  td_gamma: 0.985
+  cf_level: 2
+  rollout_k: 0
+  rollout_w: 0.80

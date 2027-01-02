@@ -75,6 +75,10 @@ class Engine:
                 ucb_c=float(bcfg.get("ucb_c", 0.6)),
                 rollout_k=int(bcfg.get("rollout_k", 0)),
                 rollout_w=float(bcfg.get("rollout_w", 0.5)),
+                cf_level=int(bcfg.get("cf_level", 0)),
+                inv_vis=1.0 / float(max(1, int(np.max(self.rt.sense_radius)))),
+                intent_period=int(bcfg.get("intent_period", 0)),
+                intent_strength=float(bcfg.get("intent_strength", 0.18)),
             )
             self._is_world_model = False
             self._is_entity_cortex = True
@@ -491,14 +495,31 @@ class Engine:
                 legal[i, A_EX3] = False
             if ag.skills[4].seq is None:
                 legal[i, A_EBUF] = False
-            if W.stones[y, x] <= 0 or ag.stones >= int(self.rt.carry_cap[ag.realm]):
+            has_art = bool(W.artifacts.get(ag.pos)) and (
+                ag.weapon is None or ag.spare_weapon is None
+                or max(a["q"] for a in W.artifacts[ag.pos]) > ag.weapon["q"]
+            )
+            if (W.stones[y, x] <= 0 or ag.stones >= int(self.rt.carry_cap[ag.realm])) and not has_art:
                 legal[i, A_PICK] = False
             if ag.stones <= 0:
                 legal[i, A_DROP] = False
-                legal[i, A_GIVE] = False
+                if ag.spare_weapon is None:
+                    legal[i, A_GIVE] = False
                 legal[i, A_CONSUME] = False
-            if W.free_qi[y, x] < comp_in:
-                legal[i, A_COMPRESS] = False
+            elif bool(P.get("separate_mp", False)) and ag.mp >= mc * 0.90:
+                legal[i, A_CONSUME] = False
+            # Dynamic compress/forge legality
+            if bool(P.get("forging_enabled", False)) and W.ore_mask[y, x] == 1:
+                e_art = float(P.get("artifact_energy", 80.0))
+                ov = float(P.get("forge_overhead", 80.0)) * (1.0 - float(P.get("forge_max_saving", 0.75)) * ag.forge_prof)
+                if W.free_qi[y, x] + ag.mp < e_art + ov:
+                    legal[i, A_COMPRESS] = False
+            else:
+                s_val = float(P["stone_value"])
+                c_save = float(P.get("compress_max_saving", 0.0))
+                c_need = s_val + (comp_in - s_val) * (1.0 - c_save * ag.compress_prof)
+                if W.free_qi[y, x] < c_need:
+                    legal[i, A_COMPRESS] = False
             if ag.vit < repro_min:
                 legal[i, A_REPRO] = False
             has_adj_agent = False
@@ -562,18 +583,28 @@ class Engine:
         slots = np.array([self.slot_of[a] for a in order], dtype=np.int64)
         if legal_mask is None:
             legal_mask = self._compute_legal_mask(order)
-        a_log, d_log, s_log, mem = self.bank.forward_batch(slots, E, emask, legal_mask=legal_mask)
+        a_log, d_log_move, s_log, mem = self.bank.forward_batch(slots, E, emask, legal_mask=legal_mask)
+        d_log_int = getattr(self.bank, "last_d_log_int", d_log_move)
+        st_log = getattr(self.bank, "last_stance_log", None)
         tau = float(self.cfg["brain"]["tau"])
         if bool(self.cfg["brain"].get("argmax", False)):
             acts = np.argmax(a_log, axis=1)
-            dirs = np.argmax(d_log, axis=1)
+            d_eff = np.where((acts == A_MOVE)[:, None], d_log_move, d_log_int)
+            dirs = np.argmax(d_eff, axis=1)
             sigs = np.argmax(s_log, axis=1)
+            stances = np.argmax(st_log, axis=1) if (st_log is not None and len(st_log) == n) else np.zeros(n, dtype=np.int64)
         else:
             acts = sample_rows(softmax(a_log / tau), self.rng)
-            dirs = sample_rows(softmax(d_log / tau), self.rng)
+            d_eff = np.where((acts == A_MOVE)[:, None], d_log_move, d_log_int)
+            dirs = sample_rows(softmax(d_eff / tau), self.rng)
             sigs = sample_rows(softmax(s_log / tau), self.rng)
+            stances = sample_rows(softmax(st_log / max(tau, 0.15)), self.rng) if (st_log is not None and len(st_log) == n) else np.zeros(n, dtype=np.int64)
+        use_shield = bool(self.cfg["physics"].get("active_shield_enabled", False))
         for i, a in enumerate(order):
-            self.agents[a].h = mem[i].astype(np.float64)
+            ag_i = self.agents[a]
+            ag_i.h = mem[i].astype(np.float64)
+            if use_shield:
+                ag_i.shield_on = bool(stances[i] == 1 and ag_i.mp > 1e-9)
         allowed = self.cfg["actions"].get("allowed")
         allowed_idx = {ACTION_NAMES.index(x) for x in allowed} if allowed else set(range(15))
         if not self.cfg["actions"].get("allow_melee", True):
@@ -794,12 +825,40 @@ class Engine:
         return over
 
     def _hurt(self, victim, amount, mode, killer=None):
-        amount = min(amount, max(victim.vit, 0.0))
         if amount <= 0:
             return 0.0
-        victim.vit -= amount
+        P = self.cfg["physics"]
+        vit_dmg = float(amount)
+        shield_active = (
+            bool(P.get("active_shield_enabled", False))
+            and bool(getattr(victim, "shield_on", False))
+            and victim.mp > 1e-9
+            and mode in ("melee", "mi")
+        )
+        if shield_active:
+            att = self.agents.get(killer) if killer is not None else None
+            att_r = att.realm if att is not None else victim.realm
+            dr = max(0, victim.realm - att_r)
+            same_abs = float(P.get("shield_same_absorb", 0.70))
+            leak = float(P.get("shield_leak", 0.30))
+            max_abs = float(P.get("shield_max_absorb", 0.96))
+            alpha = same_abs if dr == 0 else min(max_abs, 1.0 - (1.0 - same_abs) * (leak ** dr))
+            d_block = vit_dmg * alpha
+            mp_ratio = float(P.get("shield_mp_ratio", 0.80)) / (1.0 + 0.5 * dr)
+            if victim.weapon is not None:
+                mp_ratio *= max(0.55, 1.0 - 0.25 * min(1.5, float(victim.weapon["q"])))
+                self._wear_weapon(victim, 1)
+            c_mp = d_block * mp_ratio
+            paid_mp = self._mp_dec(victim, c_mp, to_cell=True)
+            actual_block = d_block * (paid_mp / c_mp) if c_mp > 1e-12 else 0.0
+            vit_dmg = max(0.0, vit_dmg - actual_block)
+            if victim.mp <= 1e-9:
+                victim.shield_on = False
+        vit_dmg = min(vit_dmg, max(victim.vit, 0.0))
+        if vit_dmg > 0:
+            victim.vit -= vit_dmg
+            self._qi_to_cell(victim, vit_dmg)
         victim.last_hurt = True
-        self._qi_to_cell(victim, amount)
         if victim.vit <= 1e-12:
             victim.vit = 0.0
             self._queue_death(victim.aid, mode, killer)
@@ -816,12 +875,17 @@ class Engine:
                     k_ag.bonds.pop(victim.aid, None)
                 else:
                     k_ag.bonds[victim.aid] = kb
-        if victim.cycle is not None and amount > 0 and victim.vit > 1e-9:
-            cyc = victim.cycle
-            victim.cycle = None
-            self._interrupt(victim, self.cfg["physics"]["pen_hurt"],
-                            victim.skills[cyc["slot"]], cyc["seq"])
-        return amount
+        if victim.cycle is not None and victim.vit > 1e-9:
+            int_frac = float(P.get("shield_interrupt_vit_frac", 0.03))
+            should_int = (vit_dmg > 0) if not bool(P.get("active_shield_enabled", False)) else (
+                (vit_dmg >= int_frac * float(self.rt.vit_cap[victim.realm])) or (victim.mp <= 1e-9)
+            )
+            if should_int:
+                cyc = victim.cycle
+                victim.cycle = None
+                self._interrupt(victim, P["pen_hurt"],
+                                victim.skills[cyc["slot"]], cyc["seq"])
+        return vit_dmg if vit_dmg > 0 else (amount if shield_active else 0.0)
 
     def _queue_death(self, aid, mode, killer=None):
         if aid in self._queued_deaths:
@@ -855,8 +919,10 @@ class Engine:
         if bool(P.get("separate_mp", False)):
             full_ticks = max(1.0, float(P.get("mp_full_ticks", 10.0)))
             mp_cap = float(self.rt.mp_cap[ag.realm])
+            vit_cap_r = float(self.rt.vit_cap[ag.realm])
             need_mp = max(0.0, mp_cap - ag.mp)
-            mp_gain = min(need_mp, mp_cap / full_ticks, avail)
+            mp_budget = avail * 0.40 if (bool(P.get("balanced_rest", False)) and ag.vit < vit_cap_r * 0.50) else avail
+            mp_gain = min(need_mp, mp_cap / full_ticks, mp_budget)
             if mp_gain > 0:
                 self.world.free_qi[y, x] -= mp_gain
                 self._mp_inc(ag, mp_gain)
@@ -888,8 +954,60 @@ class Engine:
             self._vit_inc(ag, gain)
         ag.last_action_ok = True
 
+    def _drop_artifact(self, pos, art):
+        if art is None:
+            return
+        W = self.world
+        lst = W.artifacts.setdefault(int(pos), [])
+        lst.append(dict(art))
+        if len(lst) > 3:
+            # Dissolve lowest-quality artifact back into free_qi (exact conservation)
+            worst_i = min(range(len(lst)), key=lambda idx: lst[idx]["q"])
+            old = lst.pop(worst_i)
+            y, x = divmod(int(pos), W.w)
+            W.free_qi[y, x] += float(old["e"])
+
+    def _wear_weapon(self, ag, amt=1):
+        if ag.weapon is None:
+            return
+        ag.weapon["dur"] = int(ag.weapon["dur"]) - int(amt)
+        if ag.weapon["dur"] <= 0:
+            y, x = self._cell(ag)
+            self.world.free_qi[y, x] += float(ag.weapon["e"])
+            ag.weapon = ag.spare_weapon
+            ag.spare_weapon = None
+
     def _act_pickup(self, ag):
+        W = self.world
         y, x = self._cell(ag)
+        # Priority 1: Pick up artifact from ground if useful
+        arts = W.artifacts.get(ag.pos)
+        if arts:
+            best_i = max(range(len(arts)), key=lambda idx: arts[idx]["q"])
+            cand = arts[best_i]
+            if ag.weapon is None:
+                ag.weapon = arts.pop(best_i)
+                if not arts:
+                    W.artifacts.pop(ag.pos, None)
+                ag.last_action_ok = True
+                return
+            elif cand["q"] > ag.weapon["q"]:
+                old_w = ag.weapon
+                ag.weapon = arts.pop(best_i)
+                if ag.spare_weapon is None:
+                    ag.spare_weapon = old_w
+                else:
+                    self._drop_artifact(ag.pos, old_w)
+                if not arts:
+                    W.artifacts.pop(ag.pos, None)
+                ag.last_action_ok = True
+                return
+            elif ag.spare_weapon is None:
+                ag.spare_weapon = arts.pop(best_i)
+                if not arts:
+                    W.artifacts.pop(ag.pos, None)
+                ag.last_action_ok = True
+                return
         n = min(self.cfg["physics"]["pick_amount"], int(self.world.stones[y, x]),
                 int(self.rt.carry_cap[ag.realm]) - ag.stones)
         if n > 0:
@@ -942,12 +1060,33 @@ class Engine:
             ag.last_action_ok = False
             return
         tgt = self._agent_at(*nc)
-        n = min(P["give_amount"], ag.stones)
-        if tgt < 0 or n <= 0:
+        if tgt < 0:
             ag.last_action_ok = False
             return
         other = self.agents.get(int(tgt))
         if other is None:
+            ag.last_action_ok = False
+            return
+        # Priority 1: Gift spare artifact to neighbor (enables blacksmith -> warrior transfer)
+        if ag.spare_weapon is not None:
+            art = ag.spare_weapon
+            if other.weapon is None or art["q"] > other.weapon["q"]:
+                old_o = other.weapon
+                other.weapon = art
+                ag.spare_weapon = None
+                if old_o is not None:
+                    if other.spare_weapon is None:
+                        other.spare_weapon = old_o
+                    else:
+                        self._drop_artifact(other.pos, old_o)
+                ag.bonds[other.aid] = min(1.0, ag.bonds.get(other.aid, 0.0) + 0.40)
+                other.bonds[ag.aid] = min(1.0, other.bonds.get(ag.aid, 0.0) + 0.40)
+                ag.benevolence = min(1.0, ag.benevolence + 0.30)
+                self.stats.on_give(ag, other)
+                ag.last_action_ok = True
+                return
+        n = min(P["give_amount"], ag.stones)
+        if n <= 0:
             ag.last_action_ok = False
             return
         room = int(self.rt.carry_cap[other.realm]) - other.stones
@@ -972,6 +1111,7 @@ class Engine:
             other.stones += n
         ag.bonds[other.aid] = min(1.0, ag.bonds.get(other.aid, 0.0) + 0.2)
         other.bonds[ag.aid] = min(1.0, other.bonds.get(ag.aid, 0.0) + 0.2)
+        ag.benevolence = min(1.0, ag.benevolence + 0.15)
         self.stats.on_give(ag, other)
         ag.last_action_ok = True
 
@@ -1003,16 +1143,61 @@ class Engine:
 
     def _act_compress(self, ag):
         P = self.cfg["physics"]
+        W = self.world
         y, x = self._cell(ag)
-        need = P["compress_in"]
-        if self.world.free_qi[y, x] < need:
+        # Contextual Forging on outer ore veins (zero new action IDs!)
+        if bool(P.get("forging_enabled", False)) and W.ore_mask[y, x] == 1:
+            e_art = float(P.get("artifact_energy", 80.0))
+            ov = float(P.get("forge_overhead", 80.0)) * (1.0 - float(P.get("forge_max_saving", 0.75)) * ag.forge_prof)
+            need = e_art + ov
+            if W.free_qi[y, x] + ag.mp < need:
+                ag.last_action_ok = False
+                return
+            take_cell = min(need, float(W.free_qi[y, x]))
+            W.free_qi[y, x] -= take_cell
+            rem = need - take_cell
+            if rem > 1e-12:
+                self._mp_dec(ag, rem, to_cell=False)
+            self.selfcheck.on_dissipate(ov)
+            q_val = round(0.25 + 1.25 * ag.forge_prof, 3)
+            dur_val = int(round(15 + 35 * ag.forge_prof))
+            art = {"q": q_val, "dur": dur_val, "e": e_art}
+            if ag.weapon is None:
+                ag.weapon = art
+            elif q_val > ag.weapon["q"]:
+                old_w = ag.weapon
+                ag.weapon = art
+                if ag.spare_weapon is None:
+                    ag.spare_weapon = old_w
+                else:
+                    self._drop_artifact(ag.pos, old_w)
+            elif ag.spare_weapon is None:
+                ag.spare_weapon = art
+            else:
+                self._drop_artifact(ag.pos, art)
+            f_lr = float(P.get("forge_prof_lr", 0.10))
+            ag.forge_prof = min(1.0, ag.forge_prof + f_lr * (1.0 - ag.forge_prof))
+            ag.last_action_ok = True
+            return
+        # Normal cell: stone compression with inalienable compress_prof mastery
+        s_val = float(P["stone_value"])
+        base_in = float(P["compress_in"])
+        c_save = float(P.get("compress_max_saving", 0.0))
+        need = s_val + (base_in - s_val) * (1.0 - c_save * ag.compress_prof)
+        if W.free_qi[y, x] < need:
             ag.last_action_ok = False
             return
-        self.world.free_qi[y, x] -= need
-        self.world.stones[y, x] += 1
-        self.world.stone_tiers[y, x, 0] += 1
-        # compress is lossy (SSE 11): (need - S) qi dissipates -- declared sink D-010
-        self.selfcheck.on_dissipate(need - P["stone_value"])
+        W.free_qi[y, x] -= need
+        if bool(P.get("compress_to_bag", False)) and ag.stones < int(self.rt.carry_cap[ag.realm]):
+            ag.stones += 1
+            ag.stone_tiers[0] += 1
+        else:
+            W.stones[y, x] += 1
+            W.stone_tiers[y, x, 0] += 1
+        self.selfcheck.on_dissipate(need - s_val)
+        c_lr = float(P.get("compress_prof_lr", 0.08))
+        if c_save > 0.0:
+            ag.compress_prof = min(1.0, ag.compress_prof + c_lr * (1.0 - ag.compress_prof))
         ag.last_action_ok = True
 
     def _act_reproduce(self, ag):
@@ -1118,6 +1303,7 @@ class Engine:
         other.buffer_new = True
         ag.bonds[other.aid] = min(1.0, ag.bonds.get(other.aid, 0.0) + 0.3)
         other.bonds[ag.aid] = min(1.0, other.bonds.get(ag.aid, 0.0) + 0.3)
+        ag.benevolence = min(1.0, ag.benevolence + 0.25)
         other.tag = np.clip(0.9 * other.tag + 0.1 * ag.tag, 0.0, 1.0)
         self._cell_meta_update(other)
         self._vit_dec(ag, P["teach_cost"])
@@ -1282,9 +1468,10 @@ class Engine:
             if prof_lr > 0.0:
                 Y *= (0.5 + 0.5 * float(np.clip(slot.proficiency, 0.0, 1.0)))
             res_bonus = float(P.get("bond_resonance_bonus", 0.0))
+            protector = None
+            max_b = 0.0
             if res_bonus > 0.0 and ag.bonds:
                 W = self.world
-                max_b = 0.0
                 for oaid, bval in ag.bonds.items():
                     if bval <= 0.2:
                         continue
@@ -1298,6 +1485,8 @@ class Engine:
                         dx_b = min(dx_b, W.w - dx_b)
                     if max(dy_b, dx_b) <= 2 and bval > max_b:
                         max_b = bval
+                        if other.cycle is None:
+                            protector = other
                 if max_b > 0.0:
                     Y *= (1.0 + res_bonus * max_b)
             crowd_pen = float(P.get("crowd_qi_penalty", 0.0))
@@ -1323,8 +1512,16 @@ class Engine:
                 self._record_skill(ag, slot, seq, 0.0, "gong")
                 return
             self.world.free_qi[y, x] -= A
+            prot_share = float(P.get("protector_share", 0.0))
             if bool(P.get("separate_mp", False)):
-                self._gain_cult(ag, A)
+                if protector is not None and prot_share > 0.0 and max_b > 0.0:
+                    share = A * prot_share * max_b
+                    self._gain_cult(ag, A - share)
+                    self._gain_cult(protector, share)
+                    ag.bonds[protector.aid] = min(1.0, ag.bonds.get(protector.aid, 0.0) + 0.02)
+                    protector.bonds[ag.aid] = min(1.0, protector.bonds.get(ag.aid, 0.0) + 0.02)
+                else:
+                    self._gain_cult(ag, A)
             else:
                 self._gain_cult(ag, A * P["lam"])
                 self._vit_inc(ag, A * (1 - P["lam"]))
@@ -1352,6 +1549,23 @@ class Engine:
         if prof_ok and need >= 0 and ag.cult >= self.rt.cult_threshold[nxt] and (len(seq) - 1) >= need:
             ag.realm = nxt
             self.realm_of_cell[ag.pos] = nxt
+            if bool(self.cfg["physics"].get("breakthrough_vit_surge", False)):
+                y, x = self._cell(ag)
+                surge_frac = float(self.cfg["physics"].get("breakthrough_surge_frac", 0.60))
+                need_v = max(0.0, float(self.rt.vit_cap[nxt]) * surge_frac - ag.vit)
+                cells = [(y, x)]
+                for dy_s, dx_s in DIRV:
+                    nc = self._neighbor_cell(ag, dy_s, dx_s)
+                    if nc is not None:
+                        cells.append(nc)
+                for cy_s, cx_s in cells:
+                    if need_v <= 1e-9:
+                        break
+                    take = min(need_v, float(self.world.free_qi[cy_s, cx_s]))
+                    if take > 0.0:
+                        self.world.free_qi[cy_s, cx_s] -= take
+                        ag.vit += take
+                        need_v -= take
             self.stats.on_breakthrough(ag, nxt)
             self.events.on_breakthrough(ag, nxt)
 
@@ -1364,6 +1578,9 @@ class Engine:
         prof_lr = float(P.get("prof_lr", 0.0))
         if prof_lr > 0.0:
             D_total *= (0.5 + 0.5 * float(np.clip(slot.proficiency, 0.0, 1.0)))
+        if ag.weapon is not None:
+            D_total *= (1.0 + 0.55 * float(ag.weapon["q"]))
+            self._wear_weapon(ag, 1)
         dy, dx = DIRV[d]
         y, x = self._cell(ag)
         ny, nx = y + dy, x + dx
@@ -1574,6 +1791,9 @@ class Engine:
             return
         target = self.agents[tgt]
         D = self.rt.melee_dmg[ag.realm] * (P["melee_falloff"] ** max(0, target.realm - ag.realm))
+        if ag.weapon is not None:
+            D *= (1.0 + 0.55 * float(ag.weapon["q"]))
+            self._wear_weapon(ag, 1)
         dmg_ratio = float(P.get("melee_dmg_cost_ratio", 0.0) or 0.0)
         if dmg_ratio > 0.0:
             m_cost = max(float(P["melee_cost"]), D * dmg_ratio)
@@ -1639,12 +1859,26 @@ class Engine:
 
         amb = float(self.cfg["physics"].get("ambient_gain", 0.0) or 0.0)
         amb_ref = float(self.cfg["physics"].get("ambient_conc_ref", 0.0) or 0.0)
+        amb_crowd = float(self.cfg["physics"].get("ambient_crowd_penalty", 0.0) or 0.0)
         cell_adj = np.zeros(n, dtype=np.float64)
         if amb > 0.0:
             if amb_ref > 0.0:
                 amb_eff = amb * np.minimum(1.0, flat[pos] / amb_ref)
             else:
-                amb_eff = amb
+                amb_eff = np.full(n, amb, dtype=np.float64)
+            if amb_crowd > 0.0 and n > 1:
+                occ_2d = (self.occ_agent.reshape(W.h, W.w) >= 0).astype(np.int32)
+                ys_m = pos // W.w
+                xs_m = pos % W.w
+                nearby = np.zeros(n, dtype=np.float64)
+                for dy_c in range(-2, 3):
+                    for dx_c in range(-2, 3):
+                        if dy_c == 0 and dx_c == 0:
+                            continue
+                        yy_c = (ys_m + dy_c) % W.h if W.wrap else np.clip(ys_m + dy_c, 0, W.h - 1)
+                        xx_c = (xs_m + dx_c) % W.w if W.wrap else np.clip(xs_m + dx_c, 0, W.w - 1)
+                        nearby += occ_2d[yy_c, xx_c]
+                amb_eff = amb_eff / (1.0 + amb_crowd * nearby)
             take = np.minimum(amb_eff, flat[pos])
             cell_adj -= take
             vit = vit + take
@@ -1676,6 +1910,46 @@ class Engine:
         for i, ag in enumerate(ages):
             ag.vit = float(vit[i])
             ag.age = float(age[i])
+            ag.benevolence *= 0.995
+            if bool(self.cfg["physics"].get("qi_to_vit_enabled", False)) and bool(self.cfg["physics"].get("separate_mp", False)):
+                vc_i = float(self.rt.vit_cap[ag.realm])
+                mc_i = float(self.rt.mp_cap[ag.realm])
+                thr_i = float(self.cfg["physics"].get("qi_to_vit_threshold", 0.45))
+                rate_i = float(self.cfg["physics"].get("qi_to_vit_rate", 0.08))
+                if ag.vit < vc_i and ag.mp > mc_i * thr_i:
+                    conv = min(vc_i - ag.vit, ag.mp - mc_i * thr_i, vc_i * rate_i)
+                    if conv > 0.0:
+                        ag.mp -= conv
+                        ag.vit += conv
+            if bool(self.cfg["physics"].get("active_shield_enabled", False)) and ag.shield_on:
+                mc_i = float(self.rt.mp_cap[ag.realm])
+                s_up = mc_i * float(self.cfg["physics"].get("shield_upkeep_frac", 0.01))
+                if ag.mp >= s_up and s_up > 0.0:
+                    self._mp_dec(ag, s_up, to_cell=True)
+                else:
+                    ag.shield_on = False
+            # Mist drain & extreme hazard terrain damage (100% conserved to cell)
+            ay_m, ax_m = divmod(ag.pos, W.w)
+            m_drain = float(self.cfg["world"].get("mist_mp_drain", 0.0) or 0.0)
+            if m_drain > 0.0 and W.mist_mask[ay_m, ax_m] == 1:
+                paid_m = self._mp_dec(ag, m_drain, to_cell=True)
+                rem_m = m_drain - paid_m
+                if rem_m > 1e-9:
+                    self._vit_dec(ag, rem_m)
+            h_dmg = float(self.cfg["world"].get("hazard_dmg", 0.0) or 0.0)
+            if h_dmg > 0.0 and W.hazard_mask[ay_m, ax_m] == 1:
+                if ag.shield_on and ag.mp > 1e-9:
+                    h_ratio = 0.65
+                    if ag.weapon is not None:
+                        h_ratio *= max(0.55, 1.0 - 0.25 * min(1.5, float(ag.weapon["q"])))
+                    paid_h = self._mp_dec(ag, h_dmg * h_ratio, to_cell=True)
+                    rem_h = max(0.0, h_dmg - paid_h / max(h_ratio, 1e-6))
+                    if rem_h > 1e-9:
+                        self._vit_dec(ag, rem_h)
+                    if ag.mp <= 1e-9:
+                        ag.shield_on = False
+                else:
+                    self._vit_dec(ag, h_dmg)
             if ag.vit <= 1e-12:
                 ag.vit = 0.0
                 self._queue_death(ag.aid, "age", None)
@@ -1714,6 +1988,12 @@ class Engine:
                 else:
                     W.stones[y, x] += ag.stones
                 ag.stones = 0
+            if ag.weapon is not None:
+                self._drop_artifact(ag.pos, ag.weapon)
+                ag.weapon = None
+            if ag.spare_weapon is not None:
+                self._drop_artifact(ag.pos, ag.spare_weapon)
+                ag.spare_weapon = None
             self.stats.on_death(ag, mode)
             self.events.on_death(ag, mode, killer)
             if killer is not None and mode in ("mi", "melee"):
@@ -1721,6 +2001,7 @@ class Engine:
                 k_ag = self.agents.get(killer)
                 if k_ag is not None:
                     k_ag.kills += 1
+                    k_ag.benevolence *= 0.3
                     self._cell_meta_update(k_ag)
             self._hall_update(ag)
             if self._is_entity_cortex:

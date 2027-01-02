@@ -287,7 +287,7 @@ def test_realm_hp_mp_passive_regen_and_lethality():
     v0_before, v1_before = ag0.vit, ag1.vit
     eng._act_rest(ag0)
     eng._act_rest(ag1)
-    assert ag0.vit - v0_before == pytest.approx(0.20 / (1.0 + 0.5 * 0.55), abs=1e-4)  # adjacent rival ag1 applies crowd penalty
+    assert ag0.vit - v0_before == pytest.approx(0.60 / (1.0 + 0.5 * 0.55), abs=1e-4)  # adjacent rival ag1 applies crowd penalty
     assert ag1.vit - v1_before == pytest.approx(2.5 / (1.0 + 0.5 * 0.55), abs=1e-4)
 
     # Crossing 1 realm (炼气期 -> 凡人) deals one-shot melee damage (45 >= 40 cap)

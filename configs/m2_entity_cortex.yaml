@@ -12,6 +12,8 @@ world:
 
 physics:
   melee_dmg_cost_ratio: 0.25
+  ambient_crowd_penalty: 0.35
+  passive_mp_frac: 0.005
 
 brain:
   type: entity_cortex

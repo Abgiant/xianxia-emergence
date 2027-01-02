@@ -45,6 +45,10 @@ class World:
         self.stone_tiers = np.zeros((self.h, self.w, 3), dtype=np.int64)
         self.stone_tiers[..., 0] = self.stones
         self.vein_mask = np.zeros((self.h, self.w), dtype=np.int8)
+        self.mist_mask = np.zeros((self.h, self.w), dtype=np.int8)
+        self.ore_mask = np.zeros((self.h, self.w), dtype=np.int8)
+        self.hazard_mask = np.zeros((self.h, self.w), dtype=np.int8)
+        self.artifacts = {}  # cell_idx: int -> list of {"q": float, "dur": int, "e": float}
         self.wrap = bool(wrap)
         self.stone_value = float(stone_value)
         self.block = int(block)

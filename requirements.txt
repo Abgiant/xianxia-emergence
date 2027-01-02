@@ -2,3 +2,4 @@ numpy>=1.26
 pyyaml>=6.0
 pytest>=8.0
 matplotlib>=3.8   # 仅 viewer/snapshot.py 与报告图使用
+# torch>=2.2      # 可选但推荐：用于 GPU 世界模型、实体感知网络与 v2.0 实验（按本机 CUDA 版本安装）

@@ -24,13 +24,27 @@ from __future__ import annotations
 import copy
 import numpy as np
 
-from body.entity_sense import ENTITY_DIM, MAX_ENTITIES
+from body.entity_sense import ENTITY_DIM, MAX_ENTITIES, MAX_OTHERS
+from brain.counterfactual import apply_entity_action, flip_perspective
 from brain.net import N_ACTIONS
 from brain.world_model import N_OUTCOME, N_DRIVES
 
-# Actions whose physical outcome actually depends on cardinal direction `d`:
-# A_MOVE(0), A_EX2(3), A_EX3(4), A_MELEE(7), A_GIVE(10), A_TEACH(14)
-DIR_ACTION_IDS = (0, 3, 4, 7, 10, 14)
+# Actions whose physical outcome depends on cardinal direction `d`:
+# Split into MOVE (0) vs INTERACT (3=EX2, 4=EX3, 7=MELEE, 10=GIVE, 14=TEACH)
+# 6 physical macro-intent modes for slow-timescale goal persistence (Stage 5):
+# 0=RECOVER, 1=CULTIVATE, 2=SEEK_DAO, 3=FORAGE, 4=EVADE_MIGRATE, 5=CONTEST
+_INTENT_ACTION_MASK = (
+    (1, 11),           # 0: RECOVER (rest, consume)
+    (2, 1),            # 1: CULTIVATE (execute_1, rest)
+    (5, 6, 14, 0),     # 2: SEEK_DAO (explore, execute_buffer, teach, move)
+    (8, 12, 0),        # 3: FORAGE (pickup, compress, move)
+    (0, 9, 10),        # 4: EVADE_MIGRATE (move, drop, give)
+    (7, 3, 4, 0),      # 5: CONTEST (melee, execute_2, execute_3, move)
+)
+N_INTENTS = len(_INTENT_ACTION_MASK)
+
+MOVE_ACTION_ID = 0
+INT_DIR_ACTION_IDS = (3, 4, 7, 10, 14)
 
 try:
     import torch
@@ -93,14 +107,19 @@ if nn is not None:
                 nn.GELU(),
                 nn.Linear(d_model, N_ACTIONS * N_OUTCOME),
             )
-            # Directional world model (4 directions x N_OUTCOME)
-            self.f_dir = nn.Sequential(
+            # Split directional world models: MOVE (evade/navigate) vs INTERACT (attack/teach/give)
+            self.f_dir_move = nn.Sequential(
+                nn.Linear(d_model, d_model // 2),
+                nn.GELU(),
+                nn.Linear(d_model // 2, 4 * N_OUTCOME),
+            )
+            self.f_dir_int = nn.Sequential(
                 nn.Linear(d_model, d_model // 2),
                 nn.GELU(),
                 nn.Linear(d_model // 2, 4 * N_OUTCOME),
             )
 
-            # Gene-conditioned FiLM -> long-term Q_act, Q_dir, and signal heads
+            # Gene-conditioned FiLM -> long-term Q_act, Q_dir_move, Q_dir_int, and signal heads
             self.gene_film = nn.Sequential(
                 nn.Linear(N_DRIVES, d_model),
                 nn.GELU(),
@@ -111,10 +130,21 @@ if nn is not None:
                 nn.GELU(),
                 nn.Linear(d_model, N_ACTIONS),
             )
-            self.q_dir = nn.Sequential(
+            self.q_dir_move = nn.Sequential(
                 nn.Linear(d_model, d_model // 2),
                 nn.GELU(),
                 nn.Linear(d_model // 2, 4),
+            )
+            self.q_dir_int = nn.Sequential(
+                nn.Linear(d_model, d_model // 2),
+                nn.GELU(),
+                nn.Linear(d_model // 2, 4),
+            )
+            # Parallel 2-way active shield stance head (0=OFF/attack, 1=ON/defend)
+            self.q_stance = nn.Sequential(
+                nn.Linear(d_model, d_model // 2),
+                nn.GELU(),
+                nn.Linear(d_model // 2, 2),
             )
             self.sig_head = nn.Linear(d_model, k_sig)
 
@@ -141,14 +171,21 @@ if nn is not None:
             act_dy = self.f_act(z).view(n, N_ACTIONS, N_OUTCOME)
             gate = torch.sigmoid(self.m_gate(z).view(n, N_ACTIONS, N_OUTCOME))
             pred_act = env_dy.unsqueeze(1) + gate * act_dy
-            pred_dir = self.f_dir(z).view(n, 4, N_OUTCOME)
-            return pred_act, pred_dir, gate, env_dy
+            pred_dir_move = self.f_dir_move(z).view(n, 4, N_OUTCOME)
+            pred_dir_int = self.f_dir_int(z).view(n, 4, N_OUTCOME)
+            return pred_act, pred_dir_move, pred_dir_int, gate, env_dy
 
         def predict_q(self, z, genes):
             film = self.gene_film(genes)
             scale, shift = film.chunk(2, dim=-1)
             z_cond = z * (1.0 + 0.5 * torch.tanh(scale)) + 0.5 * shift
-            return self.q_act(z_cond), self.q_dir(z_cond), self.sig_head(z_cond)
+            return self.q_act(z_cond), self.q_dir_move(z_cond), self.q_dir_int(z_cond), self.sig_head(z_cond)
+
+        def predict_stance(self, z, genes):
+            film = self.gene_film(genes)
+            scale, shift = film.chunk(2, dim=-1)
+            z_cond = z * (1.0 + 0.5 * torch.tanh(scale)) + 0.5 * shift
+            return self.q_stance(z_cond)
 
         def step_latent(self, z, act_idx, dir_idx, p_b_atk=None):
             a_oh = F.one_hot(act_idx, num_classes=N_ACTIONS).float()
@@ -168,7 +205,9 @@ class EntityCortexBank:
                  cap=64, device="auto", lr=3e-4, td_gamma=0.92,
                  causal_l1=0.01, buffer_size=16384, batch_size=256, train_every=4,
                  tom_enabled=False, tom_weight=0.35, ucb_c=0.6,
-                 rollout_k=0, rollout_w=0.5, target_ema=0.02):
+                 rollout_k=0, rollout_w=0.5, target_ema=0.02,
+                 cf_level=0, inv_vis=0.25,
+                 intent_period=0, intent_strength=0.18):
         if torch is None:
             raise RuntimeError("EntityCortexBank requires PyTorch")
         self.k_sig = int(k_sig)
@@ -185,6 +224,10 @@ class EntityCortexBank:
         self.rollout_k = int(rollout_k)
         self.rollout_w = float(rollout_w)
         self.target_ema = float(target_ema)
+        self.cf_level = int(cf_level)
+        self.inv_vis = float(inv_vis)
+        self.intent_period = int(intent_period)
+        self.intent_strength = float(intent_strength)
         self.last_trans_mse = 0.0
         self.n = 0
         self.free = []
@@ -207,9 +250,11 @@ class EntityCortexBank:
             p.requires_grad_(False)
         self.opt = torch.optim.AdamW(self.net.parameters(), lr=float(lr), weight_decay=1e-4)
 
-        self._dir_act_mask = torch.zeros(N_ACTIONS, dtype=torch.bool, device=self.device)
-        for aid_d in DIR_ACTION_IDS:
-            self._dir_act_mask[aid_d] = True
+        self._int_dir_mask = torch.zeros(N_ACTIONS, dtype=torch.bool, device=self.device)
+        for aid_d in INT_DIR_ACTION_IDS:
+            self._int_dir_mask[aid_d] = True
+        self.last_d_log_int = np.zeros((0, 4), dtype=np.float32)
+        self.last_stance_log = np.zeros((0, 2), dtype=np.float32)
 
         # Per-agent private state (strictly isolated)
         self.drives = np.zeros((self.cap, N_DRIVES), dtype=np.float32)
@@ -217,6 +262,12 @@ class EntityCortexBank:
         self.act_err_ema = np.full((self.cap, N_ACTIONS), 0.25, dtype=np.float32)
         self.act_counts = np.zeros((self.cap, N_ACTIONS), dtype=np.float32)
         self.last_p_b_atk = np.zeros(self.cap, dtype=np.float32)
+        self.intent_id = np.zeros(self.cap, dtype=np.int64)
+        self.intent_timer = np.zeros(self.cap, dtype=np.int64)
+        self._intent_mat = torch.zeros((N_INTENTS, N_ACTIONS), dtype=torch.float32, device=self.device)
+        for iid, aids in enumerate(_INTENT_ACTION_MASK):
+            for aid_i in aids:
+                self._intent_mat[iid, aid_i] = 1.0
 
         # Ring replay buffer (now includes done flag, next_legal mask, and opponent ToM prob)
         self.buf_cap = int(buffer_size)
@@ -235,6 +286,7 @@ class EntityCortexBank:
         self.buf_done = np.zeros(self.buf_cap, dtype=np.float32)
         self.buf_legal_n = np.ones((self.buf_cap, N_ACTIONS), dtype=np.bool_)
         self.buf_pb = np.zeros(self.buf_cap, dtype=np.float32)
+        self.buf_stance = np.zeros(self.buf_cap, dtype=np.int64)
 
     def _grow(self, need):
         if need <= self.cap:
@@ -246,6 +298,11 @@ class EntityCortexBank:
                            ("act_counts", 0.0), ("last_p_b_atk", 0.0)):
             arr = getattr(self, name)
             new = np.full((new_cap,) + arr.shape[1:], fill, dtype=np.float32)
+            new[:old] = arr
+            setattr(self, name, new)
+        for name in ("intent_id", "intent_timer"):
+            arr = getattr(self, name)
+            new = np.zeros(new_cap, dtype=np.int64)
             new[:old] = arr
             setattr(self, name, new)
 
@@ -365,13 +422,13 @@ class EntityCortexBank:
         h_zero = torch.zeros((m_cnt, self.d_mem), device=self.device)
 
         z_b, _ = self.net.encode(est_ent, est_mask, h_zero)
-        pb_act, _, _, _ = self.net.predict_wm(z_b)
-        qb_act, _, _ = self.net.predict_q(z_b, g_est)
+        pb_act, _, _, _, _ = self.net.predict_wm(z_b)
+        qb_act, _, _, _ = self.net.predict_q(z_b, g_est)
         b_log = 0.5 * torch.einsum("nak,nk->na", pb_act, g_est[:, :N_OUTCOME]) + 0.5 * qb_act
 
-        # Observable physical legality for B (e.g. cannot melee from >1 cell, no stones -> no drop/consume)
-        dist_sq = nbr_tok[:, 3].pow(2) + nbr_tok[:, 4].pow(2)
-        not_adj = dist_sq > 0.10  # >1 cell when vis=4 (1/4=0.25 -> 0.0625)
+        # Observable physical legality for B using unified inv_vis scale
+        dist_l1_b = (nbr_tok[:, 3].abs() + nbr_tok[:, 4].abs()) / max(self.inv_vis, 1e-4)
+        not_adj = dist_l1_b > 1.05
         b_log[not_adj, 7] = -1e9  # melee impossible if not adjacent
         b_log[not_adj, 10] = -1e9 # give impossible if not adjacent
         b_log[not_adj, 14] = -1e9 # teach impossible if not adjacent
@@ -384,6 +441,150 @@ class EntityCortexBank:
         atk_prob = (p_b[:, 3] + p_b[:, 4] + p_b[:, 7]) * (1.0 - nbr_tok[:, 10])
         p_b_atk[idx_n] = atk_prob
         return p_b_atk
+
+    @torch.no_grad()
+    def _cf_level1_opponent_risk(self, e_1, m_1, g_rep):
+        """Given explicit post-action entity state `(e_1, m_1)` of shape (B, 10, 16),
+        run zero-cheating Level-1 opponent best-response on the nearest visible neighbor
+        in `e_1` to compute `(p_die_1, r_retal)` purely from A's own evolvable genes `g_rep`.
+        """
+        B = e_1.shape[0]
+        dev = e_1.device
+        p_die = torch.zeros(B, device=dev, dtype=torch.float32)
+        r_retal = torch.zeros(B, device=dev, dtype=torch.float32)
+
+        # Find nearest surviving neighbor among slots 1..MAX_OTHERS in e_1
+        nbr_valid = ~m_1[:, 1:1 + MAX_OTHERS]  # (B, 6)
+        has_any = nbr_valid.any(dim=-1)
+        if not has_any.any():
+            return p_die, r_retal
+
+        ndx = e_1[:, 1:1 + MAX_OTHERS, 3]
+        ndy = e_1[:, 1:1 + MAX_OTHERS, 4]
+        dist_l1 = (ndx.abs() + ndy.abs()) / max(self.inv_vis, 1e-4)
+        dist_masked = dist_l1.masked_fill(~nbr_valid, 1e6)
+        min_dist, min_j = dist_masked.min(dim=-1)  # (B,) in 0..5
+
+        # Only evaluate opponent reaction when nearest neighbor is within strike range (<= 2.1 cells)
+        in_range = has_any & (min_dist <= 2.1)
+        if not in_range.any():
+            return p_die, r_retal
+
+        idx_r = torch.nonzero(in_range, as_tuple=False).squeeze(-1)
+        e_sub = e_1[idx_r]
+        m_sub = m_1[idx_r]
+        j_sub = min_j[idx_r] + 1  # slot index in 1..6
+        b_idx = torch.arange(idx_r.shape[0], device=dev)
+
+        # Gather nearest neighbor token into slot 1 of a temporary view for flip_perspective
+        e_tmp = e_sub.clone()
+        m_tmp = m_sub.clone()
+        e_tmp[:, 1, :] = e_sub[b_idx, j_sub, :]
+        m_tmp[:, 1] = m_sub[b_idx, j_sub]
+
+        est_ent, est_mask, valid = flip_perspective(e_tmp, m_tmp, nbr_slot=1)
+        nbr_tok = e_tmp[:, 1, :]
+        g_est = torch.zeros((idx_r.shape[0], N_DRIVES), device=dev)
+        g_est[:, 0] = 0.5
+        g_est[:, 6] = torch.clamp(nbr_tok[:, 11] + torch.clamp(nbr_tok[:, 5] * 2.0, min=0.0), 0.0, 1.0)
+        h_zero = torch.zeros((idx_r.shape[0], self.d_mem), device=dev)
+
+        z_b, _ = self.net.encode(est_ent, est_mask, h_zero)
+        pb_act, _, _, _, _ = self.net.predict_wm(z_b)
+        qb_act, _, _, _ = self.net.predict_q(z_b, g_est)
+        b_log = 0.5 * torch.einsum("nak,nk->na", pb_act, g_est[:, :N_OUTCOME]) + 0.5 * qb_act
+
+        # Observable physical legality for B in E_1
+        d_cells = min_dist[idx_r]
+        not_adj = d_cells > 1.05
+        b_log[not_adj, 7] = -1e9
+        b_log[not_adj, 10] = -1e9
+        b_log[not_adj, 14] = -1e9
+        p_b = F.softmax(b_log / 0.25, dim=-1)
+        p_b_atk = (p_b[:, 3] + p_b[:, 4] + p_b[:, 7]) * (1.0 - nbr_tok[:, 10])
+
+        # Physical lethality: stronger opponent (nbr_tok[:, 5] > 0) one-shots; equal realm hurts
+        rdiff = nbr_tok[:, 5]
+        lethality = torch.where(rdiff > 0.05, torch.ones_like(rdiff),
+                                torch.where(rdiff >= -0.05, torch.full_like(rdiff, 0.35),
+                                            torch.full_like(rdiff, 0.05)))
+        p_die_sub = torch.clamp(p_b_atk * lethality, 0.0, 0.95)
+        # Expected homeostatic cost weighted strictly by A's own evolvable genes (vit g[0], -hurt g[5])
+        g_sub = g_rep[idx_r]
+        death_cost = g_sub[:, 0] * (e_sub[:, 0, 6] + 1.5) + torch.clamp(-g_sub[:, 5], min=0.0)
+        r_retal_sub = -p_die_sub * death_cost
+
+        p_die[idx_r] = p_die_sub
+        r_retal[idx_r] = r_retal_sub
+        return p_die, r_retal
+
+    @torch.no_grad()
+    def _stage4_counterfactual_rollout(self, ent_t, mask_t, h_t, g_t, legal_t,
+                                       pred_act, pred_dir_move, u_wm_act, u_wm_dmove,
+                                       base_val, d_log_move, d_log_int):
+        """Stage 4: Explicit Entity-Level Counterfactual Rollout (Level-1 & Level-2).
+        Evaluates ALL 4 MOVE directions + ALL legal non-move actions (zero Top-4 myopic pruning!).
+        """
+        n = ent_t.shape[0]
+        dev = self.device
+        g_out = g_t[:, :N_OUTCOME]
+
+        # --- (A) 4-Direction MOVE Explicit Counterfactual (N/E/S/W) ---
+        e0_m4 = ent_t.unsqueeze(1).expand(n, 4, MAX_ENTITIES, ENTITY_DIM).reshape(n * 4, MAX_ENTITIES, ENTITY_DIM)
+        m0_m4 = mask_t.unsqueeze(1).expand(n, 4, MAX_ENTITIES).reshape(n * 4, MAX_ENTITIES)
+        h0_m4 = h_t.unsqueeze(1).expand(n, 4, self.d_mem).reshape(n * 4, self.d_mem)
+        g_m4 = g_t.unsqueeze(1).expand(n, 4, N_DRIVES).reshape(n * 4, N_DRIVES)
+        a_m4 = torch.full((n * 4,), MOVE_ACTION_ID, dtype=torch.long, device=dev)
+        d_m4 = torch.arange(4, device=dev).unsqueeze(0).expand(n, 4).reshape(n * 4)
+        dy_m4 = pred_dir_move.reshape(n * 4, N_OUTCOME)
+
+        e1_m4, m1_m4, _ = apply_entity_action(e0_m4, m0_m4, a_m4, d_m4, dy_m4, inv_vis=self.inv_vis)
+        p_die_m4, r_ret_m4 = self._cf_level1_opponent_risk(e1_m4, m1_m4, g_m4)
+        z1_m4, _ = self.target_net.encode(e1_m4, m1_m4, h0_m4)
+        q1_m4, _, _, _ = self.target_net.predict_q(z1_m4, g_m4)
+        legal_m4 = legal_t.unsqueeze(1).expand(n, 4, N_ACTIONS).reshape(n * 4, N_ACTIONS)
+        v1_m4 = q1_m4.masked_fill(~legal_m4, -1e9).max(dim=-1).values
+        r1_m4 = u_wm_dmove.reshape(n * 4)
+        g_move_4 = (r1_m4 + r_ret_m4 + self.td_gamma * (1.0 - p_die_m4) * v1_m4).view(n, 4)
+
+        d_log_move_new = (1.0 - self.rollout_w) * d_log_move + self.rollout_w * g_move_4
+        best_move_val = g_move_4.max(dim=-1).values
+
+        # --- (B) All 14 Non-Move Actions Explicit Counterfactual (no Top-4 pruning!) ---
+        non_move_ids = torch.arange(1, N_ACTIONS, device=dev)  # 14 actions: 1..14
+        k_nm = non_move_ids.shape[0]
+        e0_nm = ent_t.unsqueeze(1).expand(n, k_nm, MAX_ENTITIES, ENTITY_DIM).reshape(n * k_nm, MAX_ENTITIES, ENTITY_DIM)
+        m0_nm = mask_t.unsqueeze(1).expand(n, k_nm, MAX_ENTITIES).reshape(n * k_nm, MAX_ENTITIES)
+        h0_nm = h_t.unsqueeze(1).expand(n, k_nm, self.d_mem).reshape(n * k_nm, self.d_mem)
+        g_nm = g_t.unsqueeze(1).expand(n, k_nm, N_DRIVES).reshape(n * k_nm, N_DRIVES)
+        a_nm = non_move_ids.unsqueeze(0).expand(n, k_nm).reshape(n * k_nm)
+        d_int_best = d_log_int.argmax(dim=-1)
+        d_nm = d_int_best.unsqueeze(1).expand(n, k_nm).reshape(n * k_nm)
+        dy_nm = pred_act[:, 1:, :].reshape(n * k_nm, N_OUTCOME)
+
+        e1_nm, m1_nm, killed_nm = apply_entity_action(e0_nm, m0_nm, a_nm, d_nm, dy_nm, inv_vis=self.inv_vis)
+
+        # Level-2 Recursive Deterrence: if A killed a neighbor in E_1, weaker bystanders
+        # see A's raised kill-aura and vacate A's vicinity in E_2 (clearing the qi eye!)
+        if self.cf_level >= 2 and killed_nm.any():
+            # Weaker surviving bystanders in slots 1..MAX_OTHERS (nbr_rdiff < -0.05)
+            bystander_weak = (~m1_nm[:, 1:1 + MAX_OTHERS]) & (e1_nm[:, 1:1 + MAX_OTHERS, 5] < -0.05)
+            deterred = bystander_weak & killed_nm.view(-1, 1)
+            if deterred.any():
+                m1_nm[:, 1:1 + MAX_OTHERS] = m1_nm[:, 1:1 + MAX_OTHERS] | deterred
+                e1_nm[:, 1:1 + MAX_OTHERS][deterred] = 0.0
+
+        p_die_nm, r_ret_nm = self._cf_level1_opponent_risk(e1_nm, m1_nm, g_nm)
+        z1_nm, _ = self.target_net.encode(e1_nm, m1_nm, h0_nm)
+        q1_nm, _, _, _ = self.target_net.predict_q(z1_nm, g_nm)
+        legal_nm = legal_t.unsqueeze(1).expand(n, k_nm, N_ACTIONS).reshape(n * k_nm, N_ACTIONS)
+        v1_nm = q1_nm.masked_fill(~legal_nm, -1e9).max(dim=-1).values
+        r1_nm = u_wm_act[:, 1:].reshape(n * k_nm)
+        g_nm_ret = (r1_nm + r_ret_nm + self.td_gamma * (1.0 - p_die_nm) * v1_nm).view(n, k_nm)
+
+        g_all = torch.cat([best_move_val.unsqueeze(1), g_nm_ret], dim=1)  # (n, 15)
+        base_new = (1.0 - self.rollout_w) * base_val + self.rollout_w * g_all
+        return base_new, d_log_move_new
 
     @torch.no_grad()
     def forward_batch(self, slots, ent, mask, legal_mask=None):
@@ -407,16 +608,18 @@ class EntityCortexBank:
 
         self.net.eval()
         z, h_new = self.net.encode(ent_t, mask_t, h_t)
-        pred_act, pred_dir, _gate, _env_dy = self.net.predict_wm(z)
-        q_act, q_dir, s_log = self.net.predict_q(z, g_t)
+        pred_act, pred_dir_move, pred_dir_int, _gate, _env_dy = self.net.predict_wm(z)
+        q_act, q_dir_move, q_dir_int, s_log = self.net.predict_q(z, g_t)
 
-        # Balanced 1-step causal WM utility + long-term TD Q (no double-counting)
+        # Balanced 1-step causal WM utility + long-term TD Q (split MOVE vs INTERACT dirs)
         g_out = g_t[:, :N_OUTCOME]
         u_wm_act = torch.einsum("nak,nk->na", pred_act, g_out)
-        u_wm_dir = torch.einsum("ndk,nk->nd", pred_dir, g_out)
+        u_wm_dmove = torch.einsum("ndk,nk->nd", pred_dir_move, g_out)
+        u_wm_dint = torch.einsum("ndk,nk->nd", pred_dir_int, g_out)
 
         base_val = 0.5 * u_wm_act + 0.5 * q_act
-        d_log = 0.5 * u_wm_dir + 0.5 * q_dir
+        d_log_move = 0.5 * u_wm_dmove + 0.5 * q_dir_move
+        d_log_int = 0.5 * u_wm_dint + 0.5 * q_dir_int
 
         # Zero-cheating Level-1 ToM opponent attack probability (fed into latent rollout)
         p_b_atk = self._estimate_opponent_attack_prob(ent_t, mask_t)
@@ -429,34 +632,59 @@ class EntityCortexBank:
 
         cand_score = (base_val + curiosity).masked_fill(~legal_t, -1e9)
 
-        # Unified System 2: Batched 2-step Action+Direction+ToM Latent Lookahead over LEGAL Top-K
-        if self.rollout_k > 0 and n > 0:
+        # Stage 4: Explicit Entity-Level Counterfactual Rollout (Level-1 & Level-2, zero Top-4 pruning)
+        if self.cf_level >= 1 and n > 0:
+            base_val, d_log_move = self._stage4_counterfactual_rollout(
+                ent_t, mask_t, h_t, g_t, legal_t,
+                pred_act, pred_dir_move, u_wm_act, u_wm_dmove,
+                base_val, d_log_move, d_log_int,
+            )
+        # Stage 3 fallback: Batched 2-step Latent Lookahead
+        elif self.rollout_k > 0 and n > 0:
+            # (A) 4-Direction MOVE Latent Rollout: compare N/E/S/W escape/navigation in latent space
+            z0_m4 = z.unsqueeze(1).expand(n, 4, self.d_model).reshape(n * 4, self.d_model)
+            g_m4 = g_t.unsqueeze(1).expand(n, 4, N_DRIVES).reshape(n * 4, N_DRIVES)
+            g_out_m4 = g_m4[:, :N_OUTCOME]
+            a_m4 = torch.full((n * 4,), MOVE_ACTION_ID, dtype=torch.long, device=self.device)
+            d_m4 = torch.arange(4, device=self.device).unsqueeze(0).expand(n, 4).reshape(n * 4)
+            pb_m4 = p_b_atk.unsqueeze(1).expand(n, 4).reshape(n * 4)
+            legal_m4 = legal_t.unsqueeze(1).expand(n, 4, N_ACTIONS).reshape(n * 4, N_ACTIONS)
+
+            r1_m4 = u_wm_dmove.reshape(n * 4)
+            z1_m4 = self.net.step_latent(z0_m4, a_m4, d_m4, pb_m4)
+            pa1_m4, _, _, _, _ = self.net.predict_wm(z1_m4)
+            u1_m4 = torch.einsum("nak,nk->na", pa1_m4, g_out_m4).masked_fill(~legal_m4, -1e9)
+            r2_m4, ab1_m4 = u1_m4.max(dim=-1)
+            z2_m4 = self.net.step_latent(z1_m4, ab1_m4, d_m4, pb_m4)
+            q2_m4, _, _, _ = self.target_net.predict_q(z2_m4, g_m4)
+            v2_m4 = q2_m4.masked_fill(~legal_m4, -1e9).max(dim=-1).values
+            g_ret_m4 = (r1_m4 + self.td_gamma * r2_m4 + (self.td_gamma ** 2) * v2_m4).view(n, 4)
+            d_log_move = (1.0 - self.rollout_w) * d_log_move + self.rollout_w * g_ret_m4
+
+            # (B) Top-K Legal Action Latent Rollout
             k_cand = min(self.rollout_k, N_ACTIONS)
-            top_vals, top_idx = torch.topk(cand_score, k=k_cand, dim=-1)  # (n, K)
-            valid_top = top_vals > -1e8  # (n, K) bool: only blend truly legal candidates
+            top_vals, top_idx = torch.topk(cand_score, k=k_cand, dim=-1)
+            valid_top = top_vals > -1e8
 
             z0_rep = z.unsqueeze(1).expand(n, k_cand, self.d_model).reshape(n * k_cand, self.d_model)
             g_rep = g_t.unsqueeze(1).expand(n, k_cand, N_DRIVES).reshape(n * k_cand, N_DRIVES)
             g_out_rep = g_rep[:, :N_OUTCOME]
             a_flat = top_idx.reshape(n * k_cand)
-            d_best = d_log.argmax(dim=-1)
-            d_rep = d_best.unsqueeze(1).expand(n, k_cand).reshape(n * k_cand)
+            d_move_best = d_log_move.argmax(dim=-1).unsqueeze(1).expand(n, k_cand).reshape(n * k_cand)
+            d_int_best = d_log_int.argmax(dim=-1).unsqueeze(1).expand(n, k_cand).reshape(n * k_cand)
+            d_rep = torch.where(a_flat == MOVE_ACTION_ID, d_move_best, d_int_best)
             pb_rep = p_b_atk.unsqueeze(1).expand(n, k_cand).reshape(n * k_cand)
 
-            # Step 1 immediate utility r_1 + ToM/direction-conditioned transition to z_1
             r_1 = u_wm_act.gather(1, top_idx).reshape(n * k_cand)
             z_1 = self.net.step_latent(z0_rep, a_flat, d_rep, pb_rep)
 
-            # Step 2 imagined utility r_2 (masked to legal_t as conservative affordance prior)
-            pred_act_1, _, _, _ = self.net.predict_wm(z_1)
+            pred_act_1, _, _, _, _ = self.net.predict_wm(z_1)
             u_1 = torch.einsum("nak,nk->na", pred_act_1, g_out_rep)
             legal_rep = legal_t.unsqueeze(1).expand(n, k_cand, N_ACTIONS).reshape(n * k_cand, N_ACTIONS)
-            u_1_masked = u_1.masked_fill(~legal_rep, -1e9)
-            r_2, a_best_1 = u_1_masked.max(dim=-1)
+            r_2, a_best_1 = u_1.masked_fill(~legal_rep, -1e9).max(dim=-1)
             z_2 = self.net.step_latent(z_1, a_best_1, d_rep, pb_rep)
 
-            # Step 3 bootstrapped long-term Q value at z_2 (via target_net for stability)
-            q_2, _, _ = self.target_net.predict_q(z_2, g_rep)
+            q_2, _, _, _ = self.target_net.predict_q(z_2, g_rep)
             v_2 = q_2.masked_fill(~legal_rep, -1e9).max(dim=-1).values
 
             g_ret = (r_1 + self.td_gamma * r_2 + (self.td_gamma ** 2) * v_2).view(n, k_cand)
@@ -470,13 +698,43 @@ class EntityCortexBank:
 
         a_log = (base_val + curiosity).masked_fill(~legal_t, -1e9)
 
+        # Stage 5: Slow-timescale Strategic Intent Persistence (eliminates per-tick random twitching)
+        # Re-evaluates macro-intent every `intent_period` ticks or on hurt/threat interrupt,
+        # picking the intent whose legal actions have the highest counterfactual value `base_val`.
+        if self.intent_period > 0 and n > 0:
+            timers = self.intent_timer[slots]
+            cur_int = self.intent_id[slots]
+            hurt_now = (ent[:, 0, 12] > 0.5)
+            threat_now = (self.last_p_b_atk[slots] > 0.25)
+            replan = (timers <= 0) | hurt_now | threat_now
+            if replan.any():
+                # Score each of the 6 macro-intents by max legal counterfactual value of its actions
+                bv_masked = base_val.masked_fill(~legal_t, -1e9)  # (n, 15)
+                # (n, 6, 15) -> max over actions belonging to each intent
+                im = self._intent_mat.unsqueeze(0)  # (1, 6, 15)
+                scores_i = bv_masked.unsqueeze(1).masked_fill(im < 0.5, -1e9).max(dim=-1).values  # (n, 6)
+                best_i = scores_i.argmax(dim=-1).cpu().numpy()
+                cur_int = np.where(replan, best_i, cur_int)
+                timers = np.where(replan, self.intent_period, timers)
+            self.intent_id[slots] = cur_int
+            self.intent_timer[slots] = timers - 1
+
+            int_t = torch.from_numpy(cur_int).to(self.device)
+            focus_mask = self._intent_mat[int_t]  # (n, 15) in {0, 1}
+            # Gentle coherence bonus for on-intent actions (only among legal actions)
+            a_log = (a_log + self.intent_strength * focus_mask).masked_fill(~legal_t, -1e9)
+
+        self.last_d_log_int = d_log_int.cpu().numpy()
+        stance_log = self.net.predict_stance(z, g_t)
+        self.last_stance_log = stance_log.cpu().numpy()
+
         h_new_np = h_new.cpu().numpy()
         self.h_priv[slots] = h_new_np
-        return (a_log.cpu().numpy(), d_log.cpu().numpy(),
+        return (a_log.cpu().numpy(), d_log_move.cpu().numpy(),
                 s_log.cpu().numpy(), h_new_np[:, :8].copy())
 
     def learn_step(self, slots, ent_prev, mask_prev, h_prev, acts, dirs, dy,
-                   ent_next, mask_next, h_next, done=None, next_legal=None, p_b_atk=None):
+                   ent_next, mask_next, h_next, done=None, next_legal=None, p_b_atk=None, stances=None):
         """Push transitions (including terminal death transitions!) and run GPU mini-batch updates."""
         n = len(slots)
         if n == 0:
@@ -496,6 +754,10 @@ class EntityCortexBank:
             pb_arr = self.last_p_b_atk[slots].copy()
         else:
             pb_arr = np.asarray(p_b_atk, dtype=np.float32)
+        if stances is None:
+            st_arr = np.zeros(n, dtype=np.int64)
+        else:
+            st_arr = np.asarray(stances, dtype=np.int64)
 
         with torch.no_grad():
             ent_t = torch.from_numpy(ent_prev).to(self.device)
@@ -503,7 +765,7 @@ class EntityCortexBank:
             h_t = torch.from_numpy(h_prev).to(self.device)
             self.net.eval()
             z_cur, _ = self.net.encode(ent_t, mask_t, h_t)
-            p_act_all, _, _, _ = self.net.predict_wm(z_cur)
+            p_act_all, _, _, _, _ = self.net.predict_wm(z_cur)
             idx_cur = torch.arange(n, device=self.device)
             act_t = torch.from_numpy(acts).to(self.device)
             dy_t = torch.from_numpy(dy).to(self.device)
@@ -529,6 +791,7 @@ class EntityCortexBank:
             self.buf_done[p] = done_arr[i]
             self.buf_legal_n[p] = legal_n_arr[i]
             self.buf_pb[p] = pb_arr[i]
+            self.buf_stance[p] = st_arr[i]
             self.buf_ptr = (p + 1) % self.buf_cap
             if self.buf_size < self.buf_cap:
                 self.buf_size += 1
@@ -538,10 +801,18 @@ class EntityCortexBank:
             return
 
         bs = min(self.batch_size, self.buf_size)
-        # 50% uniform + 50% action-stratified sampling (also ensures death transitions are sampled)
-        n_uni = bs // 2
+        # Death/Combat Prioritized Replay (15%) + Uniform (42.5%) + Action-Stratified (42.5%)
+        evt_mask = ((self.buf_done[:self.buf_size] > 0.5)
+                    | (self.buf_dy[:self.buf_size, 5] < -0.5)
+                    | (self.buf_dy[:self.buf_size, 6] > 0.5))
+        evt_pos = np.flatnonzero(evt_mask)
+        n_evt = min(int(bs * 0.15), len(evt_pos)) if len(evt_pos) > 0 else 0
+        idx_evt = evt_pos[np.random.randint(0, len(evt_pos), size=n_evt)] if n_evt > 0 else np.empty(0, dtype=np.int64)
+
+        rem = bs - n_evt
+        n_uni = rem // 2
         idx_uni = np.random.randint(0, self.buf_size, size=n_uni)
-        n_strat = bs - n_uni
+        n_strat = rem - n_uni
         acts_in_buf = self.buf_act[:self.buf_size]
         present = np.unique(acts_in_buf)
         per_a = max(1, n_strat // max(1, len(present)))
@@ -558,7 +829,7 @@ class EntityCortexBank:
                 idx_strat = np.concatenate([idx_strat, pad])
             else:
                 idx_strat = idx_strat[:n_strat]
-            idx = np.concatenate([idx_uni, idx_strat])
+            idx = np.concatenate([idx_evt, idx_uni, idx_strat])
         else:
             idx = np.random.randint(0, self.buf_size, size=bs)
 
@@ -575,45 +846,51 @@ class EntityCortexBank:
         done_b = torch.from_numpy(self.buf_done[idx]).to(self.device)
         legal_n_b = torch.from_numpy(self.buf_legal_n[idx]).to(self.device)
         pb_b = torch.from_numpy(self.buf_pb[idx]).to(self.device)
+        st_b = torch.from_numpy(self.buf_stance[idx]).to(self.device)
 
         self.net.train()
         z, _ = self.net.encode(ent_b, mask_b, h_b)
-        pred_act, pred_dir, gate, _env_dy = self.net.predict_wm(z)
-        q_act, q_dir, _ = self.net.predict_q(z, g_b)
+        pred_act, pred_dmove, pred_dint, gate, _env_dy = self.net.predict_wm(z)
+        q_act, q_dmove, q_dint, _ = self.net.predict_q(z, g_b)
+        q_st = self.net.predict_stance(z, g_b)
 
         b_idx = torch.arange(bs, device=self.device)
         p_act = pred_act[b_idx, act_b]
-        p_dir = pred_dir[b_idx, dir_b]
+        p_dmove = pred_dmove[b_idx, dir_b]
+        p_dint = pred_dint[b_idx, dir_b]
         g_chosen = gate[b_idx, act_b]
 
-        # Directional WM & Q ONLY trained on direction-dependent actions (zero noise from REST/EX1/REPRO)
-        is_dir_act = self._dir_act_mask[act_b]
+        # Split directional WM loss: MOVE head on MOVE only, INTERACT head on combat/teach/give only
+        is_move = (act_b == MOVE_ACTION_ID)
+        is_int = self._int_dir_mask[act_b]
         loss_wm_act = F.mse_loss(p_act, dy_b)
-        if is_dir_act.any():
-            loss_wm_dir = F.mse_loss(p_dir[is_dir_act], dy_b[is_dir_act])
-        else:
-            loss_wm_dir = torch.tensor(0.0, device=self.device)
-        loss_wm = loss_wm_act + 0.5 * loss_wm_dir
+        loss_wm_dm = F.mse_loss(p_dmove[is_move], dy_b[is_move]) if is_move.any() else torch.tensor(0.0, device=self.device)
+        loss_wm_di = F.mse_loss(p_dint[is_int], dy_b[is_int]) if is_int.any() else torch.tensor(0.0, device=self.device)
+        loss_wm = loss_wm_act + 0.5 * (loss_wm_dm + loss_wm_di)
         loss_l1 = self.causal_l1 * F.relu(g_chosen.mean() - 0.12)
 
         # Target-network TD target with terminal (1 - done) mask & legal next-action mask
         with torch.no_grad():
             z_next, _ = self.target_net.encode(ent_n, mask_n, h_n)
-            q_act_n, q_dir_n, _ = self.target_net.predict_q(z_next, g_b)
+            q_act_n, q_dmove_n, q_dint_n, _ = self.target_net.predict_q(z_next, g_b)
+            q_st_n = self.target_net.predict_stance(z_next, g_b)
             q_act_n_masked = q_act_n.masked_fill(~legal_n_b, -1e9)
             v_next_act = q_act_n_masked.max(dim=-1).values
-            v_next_dir = q_dir_n.max(dim=-1).values
+            v_next_dm = q_dmove_n.max(dim=-1).values
+            v_next_di = q_dint_n.max(dim=-1).values
+            v_next_st = q_st_n.max(dim=-1).values
             r_b = (dy_b * g_b[:, :N_OUTCOME]).sum(dim=-1)
             not_done = 1.0 - done_b
             td_target_act = r_b + self.td_gamma * not_done * v_next_act
-            td_target_dir = r_b + self.td_gamma * not_done * v_next_dir
+            td_target_dm = r_b + self.td_gamma * not_done * v_next_dm
+            td_target_di = r_b + self.td_gamma * not_done * v_next_di
+            td_target_st = r_b + self.td_gamma * not_done * v_next_st
 
         loss_q_act = F.smooth_l1_loss(q_act[b_idx, act_b], td_target_act)
-        if is_dir_act.any():
-            loss_q_dir = F.smooth_l1_loss(q_dir[b_idx[is_dir_act], dir_b[is_dir_act]], td_target_dir[is_dir_act])
-        else:
-            loss_q_dir = torch.tensor(0.0, device=self.device)
-        loss_q = loss_q_act + 0.5 * loss_q_dir
+        loss_q_dm = F.smooth_l1_loss(q_dmove[b_idx[is_move], dir_b[is_move]], td_target_dm[is_move]) if is_move.any() else torch.tensor(0.0, device=self.device)
+        loss_q_di = F.smooth_l1_loss(q_dint[b_idx[is_int], dir_b[is_int]], td_target_di[is_int]) if is_int.any() else torch.tensor(0.0, device=self.device)
+        loss_q_st = F.smooth_l1_loss(q_st[b_idx, st_b], td_target_st)
+        loss_q = loss_q_act + 0.5 * (loss_q_dm + loss_q_di) + 0.25 * loss_q_st
 
         # Action + Direction + Opponent-ToM conditioned latent transition loss (non-terminal only)
         alive_mask = done_b < 0.5

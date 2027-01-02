@@ -100,6 +100,39 @@ def generate_world(cfg, rng):
             dx = np.minimum(np.abs(xx - px), w - np.abs(xx - px)) if world.wrap else np.abs(xx - px)
             world.vein_mask[(dy ** 2 + dx ** 2) <= vein_r ** 2] = 1
         world.vein_mask[terrain == WALL] = 0
+
+    # v2.0 Phase 2B: Special physical terrain layers (mist, outer ore veins, hazard realms)
+    yy_g = np.arange(h)[:, None]
+    xx_g = np.arange(w)[None, :]
+    cy_g, cx_g = h // 2, w // 2
+    for key_n, key_r, attr, min_center_d, qi_boost in (
+        ("mist_patches", "mist_radius", "mist_mask", max(10, h // 6), 0.0),
+        ("ore_patches", "ore_radius", "ore_mask", max(14, h // 5), 0.0),
+        ("hazard_patches", "hazard_radius", "hazard_mask", max(14, h // 5), float(wc.get("hazard_qi_boost", 180.0))),
+    ):
+        n_p = int(wc.get(key_n, 0) or 0)
+        rad = float(wc.get(key_r, 5) or 5)
+        if n_p > 0:
+            layer = getattr(world, attr)
+            placed = 0
+            for _ in range(n_p * 20):
+                if placed >= n_p:
+                    break
+                py = int(rng.integers(max(2, int(rad)), max(3, h - int(rad))))
+                px = int(rng.integers(max(2, int(rad)), max(3, w - int(rad))))
+                if terrain[py, px] != 0:
+                    continue
+                if max(abs(py - cy_g), abs(px - cx_g)) < min_center_d:
+                    continue
+                dy_l = np.minimum(np.abs(yy_g - py), h - np.abs(yy_g - py)) if world.wrap else np.abs(yy_g - py)
+                dx_l = np.minimum(np.abs(xx_g - px), w - np.abs(xx_g - px)) if world.wrap else np.abs(xx_g - px)
+                d2_l = dy_l ** 2 + dx_l ** 2
+                patch = (d2_l <= rad ** 2) & (terrain == 0)
+                layer[patch] = 1
+                if qi_boost > 0.0:
+                    world.free_qi[patch] += qi_boost * np.exp(-d2_l[patch] / (2.0 * (rad * 0.6) ** 2))
+                placed += 1
+
     world.regen_to = wc.get("regen_to")
     # D-028: the world source only feeds cells that were alive at genesis, so a desert
     # stays a desert (regenerating it would quietly repeal the M3 landscape).

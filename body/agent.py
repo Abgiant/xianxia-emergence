@@ -47,10 +47,13 @@ class Agent:
         "w_in1", "b1", "w_in2", "b2", "w_cat", "b_cat",
         "h", "skills", "cycle", "last_circ", "tag", "last_action_ok", "last_hurt",
         "buffer_new", "born_tick", "parent", "gen", "bonds", "is_predator", "stone_tiers", "kills",
+        "shield_on", "benevolence", "weapon", "spare_weapon", "forge_prof", "compress_prof",
     )
 
     def __init__(self, aid, pos, vit, cult=0.0, realm=0, age=0.0, stones=0,
-                 tag=None, parent=-1, gen=0, mp=0.0, is_predator=False, stone_tiers=None, kills=0):
+                 tag=None, parent=-1, gen=0, mp=0.0, is_predator=False, stone_tiers=None, kills=0,
+                 shield_on=False, benevolence=0.0, weapon=None, spare_weapon=None,
+                 forge_prof=0.0, compress_prof=0.0):
         self.aid = int(aid)
         self.pos = int(pos)
         self.vit = float(vit)
@@ -74,6 +77,14 @@ class Agent:
         self.is_predator = bool(is_predator)
         self.stone_tiers = [int(stones), 0, 0] if stone_tiers is None else [int(x) for x in stone_tiers]
         self.kills = int(kills)
+        self.shield_on = bool(shield_on)
+        self.benevolence = float(benevolence)
+        # Artifact dict: {"q": quality in [0.2, 1.5], "dur": int, "e": conserved_qi} or None
+        self.weapon = None if weapon is None else dict(weapon)
+        self.spare_weapon = None if spare_weapon is None else dict(spare_weapon)
+        # Inalienable human capital (never inherited at birth, never dropped on death)
+        self.forge_prof = float(forge_prof)
+        self.compress_prof = float(compress_prof)
 
     def net_tuple(self):
         return (self.w_in1, self.b1, self.w_in2, self.b2, self.w_cat, self.b_cat)
@@ -94,6 +105,12 @@ class Agent:
             "is_predator": bool(self.is_predator),
             "stone_tiers": list(self.stone_tiers),
             "kills": int(self.kills),
+            "shield_on": bool(self.shield_on),
+            "benevolence": float(self.benevolence),
+            "weapon": None if self.weapon is None else dict(self.weapon),
+            "spare_weapon": None if self.spare_weapon is None else dict(self.spare_weapon),
+            "forge_prof": float(self.forge_prof),
+            "compress_prof": float(self.compress_prof),
             "bonds": {str(k): float(v) for k, v in self.bonds.items()},
             # these feed the 57-dim perception, so a resume must restore them too
             "last_action_ok": bool(self.last_action_ok),
@@ -107,7 +124,10 @@ class Agent:
         a = Agent(d["aid"], d["pos"], d["vit"], d["cult"], d["realm"],
                   d["age"], d["stones"], d["tag"], d["parent"], d["gen"],
                   mp=d.get("mp", 0.0), is_predator=d.get("is_predator", False),
-                  stone_tiers=d.get("stone_tiers"), kills=d.get("kills", 0))
+                  stone_tiers=d.get("stone_tiers"), kills=d.get("kills", 0),
+                  shield_on=d.get("shield_on", False), benevolence=d.get("benevolence", 0.0),
+                  weapon=d.get("weapon"), spare_weapon=d.get("spare_weapon"),
+                  forge_prof=d.get("forge_prof", 0.0), compress_prof=d.get("compress_prof", 0.0))
         a.h = np.asarray(d["h"], dtype=np.float64)
         a.skills = [SkillSlot.from_dict(x) for x in d["skills"]]
         cyc = d.get("cycle")

@@ -21,6 +21,10 @@ class RealmTable:
         self.breakthrough_len = np.array([(-1 if v is None else int(v)) for v in bl],
                                          dtype=np.int64)
         self.hear_radius = np.array([row["hear_radius"] for row in r], dtype=np.float64)
+        default_vis = int(cfg.get("world", {}).get("entity_vision",
+                          cfg.get("world", {}).get("vision", 4)))
+        self.sense_radius = np.array([int(row.get("sense_radius", default_vis)) for row in r],
+                                     dtype=np.int64)
         self.melee_dmg = np.array([row["melee_dmg"] for row in r], dtype=np.float64)
         self.skill_base = np.array([row["skill_base"] for row in r], dtype=np.float64)
         self.spray_cost_coeff = np.array([row["spray_cost_coeff"] for row in r],

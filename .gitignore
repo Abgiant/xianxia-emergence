@@ -9,12 +9,16 @@ venv/
 dist/
 build/
 
-# Simulation runs & large checkpoints
+# Simulation runs, logs & generated local replays
 runs/
 logs/
-viewer/replay_data.json
+viewer/replay*.json
+viewer/xiuzhen_replay*.html
 *.json.gz
 *.npz
+*.pdf
+OVERNIGHT_LOG.md
+RESTORE.txt
 
 # OS & Editors
 .DS_Store

@@ -1,100 +1,115 @@
-# Xianxia Emergence (修真界涌现模拟器)
+# 修真界涌现模拟器（Xianxia Emergence）
 
 <p align="left">
-  <a href="README.md"><img src="https://img.shields.io/badge/Language-English-0f7b82.svg?style=for-the-badge" alt="English"></a>
-  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-334155.svg?style=for-the-badge" alt="简体中文"></a>
+  <a href="README.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-0f7b82.svg?style=for-the-badge" alt="简体中文"></a>
+  <a href="README.en.md"><img src="https://img.shields.io/badge/Language-English-334155.svg?style=for-the-badge" alt="English"></a>
 </p>
 
-A small experiment I built out of curiosity: if a cultivation ("Xianxia") world actually existed, what kind of social rules would emerge on their own?
+> **项目状态：半成品，目前还在持续维护和折腾中。**
+> 之前卡在语言涌现那阵子一度以为做不动了，差点就封存收尾，后来想了想还是决定接着推，只不过不会花费很多精力。更新不算频繁，平时有空就一点点改，现在主要在解决：“如何用低参数量的模型，从模拟世界的语料里面，训练出逻辑能力？（单个体逻辑能力涌现）”
 
-There is an early-prototype 200-year replay you can open right in the browser: [Live Replay](https://abgiant.github.io/xianxia-emergence/)
+先看一下之前方法的世界演化回放（纯静态页面，不用配环境）：[在线回放](https://abgiant.github.io/xianxia-emergence/)
 
 ---
 
-## Why I built this
+## 为什么会做这个项目？
 
-Whenever I read Xianxia web novels, I kept thinking: the sects, righteous-vs-demonic conflicts, alliances, and betrayals are all still written through human values and storytelling habits. I was curious what would actually happen if you took away the script and only kept the physics of energy and cultivation.
+我平时挺爱看修仙网文的，但是一直认为：所有的修仙文，里面的宗门规矩、正魔大战、结盟背刺、师徒情谊，感觉都很相似，都是基于人类的三观和目前社会的结构来写的。
 
-I intentionally avoided using LLMs to control the agents. LLMs are trained on human text, so they carry human values and priors baked right in — no matter how much prompt engineering you do, it is hard to escape that gravity. So I started from scratch with a pure Python + NumPy artificial life sandbox: no hardcoded sects, no morality, no quests, just energy, space, bodies, and basic signaling.
+我就有点好奇：如果真的存在一个有灵气、有经脉、有境界碾压的世界，把人类自带的三观和固有的社会结构拿掉，只留下最底层的物理规则，往里面扔一群人工生命小人，它们自己到底会演化出什么样子的社会，是否真的会有高境界的修士去培养新的修士？hh，我一直不是很理解，为什么在一个资源有限的世界里，高境界的人为什么会去教导一个还没发展起来的徒弟？
 
-## How the world works
+考虑到现有的模型知识存储，我决定：**不用现成的 LLM（大语言模型）来当小人的大脑**，也不在代码里写什么“宗门”“善恶”“心魔”“交易系统”。大模型是吃人类语料长大的，带有人类的三观，再怎么写提示词也无法摆脱；所以我计划从零搭一个沙盒，看看靠物理规则和演化能模拟出一个什么样的世界。
 
-Just a few minimal physical rules:
+---
 
-- **Energy conservation:** A single conserved quantity (`qi`) flows between terrain tiles, vitality (`vit`), cultivation (`cult`), and spirit stones (audited down to `1e-12 ~ 1e-15`).
-- **No labels for skills:** Each world generates a 12-node directed meridian graph. A skill is simply a path of nodes `[n_0 ... n_L]` —
-  - If it loops back to where it started (`n_L == n_0`), it circulates inward and produces cultivation (**gongfa / cultivation method**).
-  - If it doesn't (`n_L != n_0`), it vents outward and deals directional/AOE damage (**mifa / combat art**).
-  The engine stores no tag telling an agent which is which. Sometimes a single mutation at the end of a path flips a cultivation method straight into a combat art.
-- **Brains:** Evolved across three generations — (1) per-agent tiny MLP (< 4k params), (2) per-agent lightweight GPU world model (`configs/m2_route_a.yaml`), and (3) a **Shared Entity-Centric Transformer Cortex** (~0.3M params on GPU, `configs/m2_entity_cortex_plan.yaml`) with strict per-agent information isolation (local entity vision + private GRU memory + evolvable 9-dim drive genes), causal residual world modeling, terminal death-transition learning, zero-cheating Level-1 Theory of Mind (`p_b_atk`), and batched 2-step latent rollout over legal actions.
+## 到目前为止做了什么，世界里发生了什么
 
-## What actually happened
+这个项目一开始非常简陋，现在已经一路改了好几轮，大致做了下面这些事情：
 
-A few things did emerge along the way:
+### 1. 搭了一套尽量自洽的“修仙物理”
+- **能量严格守恒**：天地间的游离灵气、小人的气血和灵力、修为、灵石，还有后面加进去的器物，本质上都是同一种东西在不同形态之间流转，程序里不凭空刷资源。
+- **没有标签的功法与秘法**：每个世界会随机生成一张经脉图，技能就是小人自己在经脉上摸索出来的一串穴位路径。走成闭环的，能量往里转，自然就成了修炼用的**功法**；没成闭环的，能量往外喷，自然就成了打人的**秘法**。程序从头到尾都没写过“这是功法、那是秘法”的标记，有时末端一个节点变异，一门好好的功法当场就翻成了伤人的秘法。
+- **把“平地摇篮”慢慢改成了更像修仙界的地形和规则**：
+  - 关掉了早期的无限刷灵气，改成有限灵气，地图中央设了高浓度灵眼，外围稀薄，想往高处走就得抢地盘。
+  - 把血条和蓝条拆开，加入了闭关不能动（被打会中断受内伤）、灵力充沛时自动转成气血回血、自己决定要不要耗蓝开灵盾防御等机制。
+  - 拉大了不同境界之间的神识感知差距，高阶修士能看到很大一片区域，低阶只能顾着眼前几步。
+  - 补上了迷雾瘴林（屏蔽神识、能藏身）、外围矿脉（能顺手引气铸器、练熟练度，打造带耐久且死后掉落的灵器）、危险绝地等不同地形，让小人不再只有“打坐、打架、满地捡石头”三件事可干。
 
-- **Meridians and skills:** Multiple cultivation cycles (up to length 7) coexisted, formed lineages, and flipped between cultivation methods and combat arts via single-node mutations.
-- **Cultivation economy:** Over 20,000 ticks in the cradle world, agents formed a working loop (`qi → cult → breakthrough`), reached Realms 1 and 2 naturally (with Realm 3 elders leaving spirit-stone legacies in longer world-model runs), and passed skills across generations.
-- **Spatial clustering:** In larger 2,000-agent maps, agents spontaneously clustered along lineage/transmission lines (`Moran's I` up to `0.78–0.84`).
+### 2. 给小人换了好几代大脑，还做了可视化回放
+- 一开始小人用的是极简的小神经网络，基本就是靠随机试错活着，连闭关几回合都坐不住；
+- 后来换成带短期预测的小型世界模型，再后面改成能看懂周围不同个体关系的实体感知网络，并试着塞进了简单的换位思考和几步反事实推演——不过始终守着一条底线：**视野和记忆严格隔离**，谁都不能偷看别人的蓝量、记忆或想法。
+- 为了能亲眼看明白世界里到底在发生什么，顺手写了个离线网页回放器，把像素小人、地形、事件和个体生平串在一起，不用对着枯燥的日志猜。
 
-- **Non-LLM Relational Reasoning & Planning (Stage 1–3.1):** Replacing independent 8k-param MLPs with a shared Entity-Centric Transformer + causal residual WM + death-transition learning + Level-1 ToM + 2-step latent rollout (`configs/m2_entity_cortex_plan.yaml`) cut physical prediction error `MSE` by 48× (`0.205 → 0.00422`, `trans_mse = 0.00250`) at `46.7 ticks/s` on a single RTX 3060. Over a 15,000-tick run (`seed=42`, strict qi conservation), **Realm 3 (Golden Core) cultivators emerged** (Hall-of-Fame Top-5 cultivation `[8668.8, 6839.6, 5216.4, 5086.1, 4251.0]`), all 15 actions awakened naturally (`teach = 5.0%`, `execute_1 = 10.4%`, `melee` dropped from `10.4%` to `0.8%`), and with **zero hardcoded behavioral biases**, agents spontaneously dropped/gave spirit stones under threat at **`1.49×`** the baseline rate (`48.50%` vs `32.48%`, `437/901`).
+### 3. 目前真实看到的现象（以及现在卡在哪）
+老实说，有惊喜，但离我想要的样子还差得远：
+- **真的长出来了一些东西**：功法和秘法会自己演化出不同分支和谱系，单点变异翻车的现象也出现过；在有限灵气的压力下，小人跑通了吸气、闭关、破境、传道、繁殖的循环，高境界老祖能自然诞生，死后还会留下灵石遗泽。在地图里能看到它们往灵眼扎堆、按血缘和师门抱团、熟人在旁边陪着闭关，遇到强敌时也会冒出避让、甚至主动丢下或交出灵石的举动——这些都没写过固定剧本。
+- **但现在依然很像“高级一点的动物世界”**：打开回放多看一会儿就会发现，小人的行为还是太短视、太条件反射了。它们不太懂长远打算，记不住“很久之前谁偷袭过我、谁帮过我”，更算不出“现在先忍着去外围发育，突破后再杀回来抢灵眼”这种弯弯绕绕。
+- **顺带一提语言**：之前在这里面试过让小人自己长出语言，但在这个世界里“说话”还不是活下去的必需品，声音一直停在很浅的条件反射层面，所以现在把语言涌现单独拆到另一条支线去折腾了（不过也暂时不弄了，比较忙，hh）。
 
-If you want the actual numbers and logs, they are all in the repo:
-- [`DEVLOG.md`](DEVLOG.md) — Full engineering log of the Entity-Transformer, ToM, and Latent Rollout upgrades
-- [`MILESTONES.md`](MILESTONES.md) — Acceptance results and metrics
-- [`DECISIONS.md`](DECISIONS.md) — Chronological notes on physics and parameter changes
-- [`HANDOFF_LANGUAGE.md`](HANDOFF_LANGUAGE.md) — Notes on where language emergence got stuck
-- [`SUMMARY_AND_MIGRATION.md`](SUMMARY_AND_MIGRATION.md) — Project overview
+---
 
-## Why it's archived for now
+## 接下来打算怎么做
 
-I hit a wall at **language emergence**.
+折腾到现在我越来越觉得，如果只是继续往地图里堆规则、堆道具，小人没法真正“想事情”，做出来充其量也就是个更精致一点的电子宠物缸。**真正卡脖子的不是世界规则，而是个体缺少逻辑推理和长程记忆。**
 
-Agents can hear each other and tell callers apart (mutual information is well above shuffled controls), and referentiality crept up over 20,000 ticks (`0.5% → 2.7%`), but it stayed way below the `10%` threshold for a real convention. The honest reason is simple: in this world, *nothing strictly requires speaking to survive yet*.
+所以接下来的重心准备往“重做大脑”这边偏：
+1. **先做一条“零人类先验小模型”的可行性实验**：不借用现成大语言模型，而是试着只用这个修仙世界里自己产生的事件流，从零训练一个很小的原生推理模型（SLM 思路）。
+2. **从单个小人、小场景开始试水**：不急着直接扔进几百人的大地图，先建几个极简的独立测试场景，专门考它能不能跨越很长一段时间记住恩怨、认出熟人和叛徒、懂得隐忍发育再回头争抢。跑得通再往下推，跑不通就早点认栽换路子。
+3. **往“快慢双系统”方向靠**：如果推理小模型真能跑出点意思，后面打算把它和现在这套轻量世界模型接起来——平时走路、打坐、日常反应交给快而轻的世界模型，只有遇到强敌、奇遇、破境这种关键节点才唤醒重一点的推理大脑，再放进十几到几十人的小聚落里观察原始修仙社会能不能真的涌现出来。
+4. **世界规则慢慢补**：功法传承稀缺性、更细的造物与交换、还有支线那边如果语言能做出雏形，都会等大脑这条线有眉目了再陆续往里接。
 
-While digging into the literature, I also realized Google explored a similar direction years ago and eventually moved on after finding limited practical value. I don't think I have the ability to push this specific frontier forward in the short term, so I'm putting the project on ice for now.
+---
 
-If you find ALife, emergence, or this setup interesting — and think you can push it further — feel free to pick it up. You can reach me at **zl2628428766@gmail.com**.
+## 怎么在本地跑一下
 
-## Running it locally
+我不是科班出身，很多地方写得偏实验性质，如果只是想看个热闹，直接点最上面的 [在线回放](https://abgiant.github.io/xianxia-emergence/) 或者在浏览器打开本地的 [`docs/index.html`](docs/index.html) 就行。
+
+想自己跑模拟的话（建议准备 Python 3.11+ 和支持 CUDA 的 PyTorch，纯 CPU 也能跑旧版基础配置，只是慢一点）：
 
 ```bash
 git clone https://github.com/Abgiant/xianxia-emergence.git
 cd xianxia-emergence
-python3 -m pip install -r requirements.txt
+python -m pip install -r requirements.txt
 
-# Physics conservation & core tests
-python3 -m pytest tests/ -q
+# 跑一遍自动化测试，检查能量守恒和各模块是否正常
+python -m pytest tests/ -q
 
-# Shared Entity-Transformer + ToM + 2-step Latent Rollout (Stage 3.1, GPU)
-python3 -m sim run --config configs/m2_entity_cortex_plan.yaml --seed 42 --ticks 15000 --out runs/stage3_s42
+# 跑最新的 v2.0 世界规则（带地形、灵盾、指数神识和铸器，推荐用 GPU）
+python -m sim run --config configs/v2_phase2b.yaml --seed 42 --ticks 1500 --out runs/v2_demo
 
-# Cradle simulation (M2)
-python3 -m sim run --config configs/m2_cradle.yaml --seed 42 --ticks 20000 --out runs/m2_s42
-
-# Meridian labs (M1a / M1b)
-python3 -m sim lab m1a --seed 1 --ticks 12000 --out runs/m1a
-python3 -m sim lab m1b --seed 1 --ticks 12000 --out runs/m1b
+# 如果只想跑轻一点的早期纯 NumPy 版本
+python -m sim run --config configs/m2_cradle.yaml --seed 42 --ticks 5000 --out runs/cradle_demo
 ```
 
-If you just want to watch the replay, open [`docs/index.html`](docs/index.html) locally or visit the [live demo](https://abgiant.github.io/xianxia-emergence/).
+---
 
-## Repo layout
+## 仓库目录大概怎么分的
+
+之前根目录堆了一堆过程文档，最近顺手归置了一下：
 
 ```text
 xianxia-emergence/
-├── body/          # Agent state, perception, skill slots
-├── brain/         # Tiny MLP genome bank & GPU world model
-├── configs/       # Experiment configs
-├── docs/          # GitHub Pages standalone HTML5 replay viewer
-├── meridian/      # 12-node directed meridian graph & topology rules
-├── obs/           # Stats, event logging, conservation audit
-├── sim/           # Tick engine & checkpoints
-├── tests/         # Conservation and system tests
-├── tools/         # Analysis scripts & replay builder
-└── world/         # Terrain & qi diffusion grid
+├── world/         # 地图、灵脉灵眼、迷雾/矿脉/险地、灵气扩散
+├── meridian/      # 经脉图生成，以及闭环(功法)/开链(秘法)的拓扑判定
+├── body/          # 个体身体状态、血蓝转化、护盾、神识感知
+├── brain/         # 几代大脑代码（极简网络、世界模型、实体感知与反事实推演）
+├── sim/           # 回合主循环、境界配置、存档读取
+├── obs/           # 守恒自检、事件记录和普查统计
+├── configs/       # 不同阶段的实验配置文件
+├── tools/         # 跑实验、做分析、生成回放页面的脚本
+├── viewer/        # 回放生成器和像素小人部件素材
+├── tests/         # 物理守恒和机制测试
+└── docs/
+    ├── index.html # GitHub Pages 用的离线演化回放页面
+    └── notes/     # 以前写下来的开发日志、改规则记录和踩坑复盘
 ```
 
-## License
+如果你想翻翻以前那些踩坑记录和详细实验笔记，全放在 [`docs/notes/`](docs/notes/) 里（比如 [`DEVLOG.md`](docs/notes/DEVLOG.md)、[`DECISIONS.md`](docs/notes/DECISIONS.md)、[`WORLD_REDESIGN_RFC.md`](docs/notes/WORLD_REDESIGN_RFC.md)）。
 
-**[MIT No Claude License (MITNC)](LICENSE)** © 2026 Abgiant.
-*(Source-available rather than OSI-approved open source: excludes Anthropic / Claude products and automated workflows from using this repository.)*
+---
+
+## 交流与许可
+
+这东西目前还是个边学边改的半成品，如果你也对人工生命、涌现现象、内生动机、认知科学感兴趣，欢迎提 Issue 或者直接写邮件聊：**zl2628428766@gmail.com**
+
+代码采用 **[MIT No Claude（MITNC）](LICENSE)** © 2026 Abgiant（在 MIT 基础上排除了 Anthropic / Claude 相关产品及自动化工作流的使用权，属于 source-available 许可）。

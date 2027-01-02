@@ -50,6 +50,10 @@ def save(engine, path):
             "stones": engine.world.stones.tolist(),
             "stone_tiers": engine.world.stone_tiers.tolist(),
             "vein_mask": engine.world.vein_mask.tolist(),
+            "mist_mask": engine.world.mist_mask.tolist(),
+            "ore_mask": engine.world.ore_mask.tolist(),
+            "hazard_mask": engine.world.hazard_mask.tolist(),
+            "artifacts": {str(k): list(v) for k, v in getattr(engine.world, "artifacts", {}).items()},
             "terrain": engine.world.terrain.tolist(),
             "basin_rows": (engine.world.basin_layout or (1, 1))[0],
             "basin_cols": (engine.world.basin_layout or (1, 1))[1],
@@ -90,6 +94,14 @@ def apply(engine, ck):
         eng_world.stone_tiers = np.asarray(wd["stone_tiers"], dtype=np.int64)
     if "vein_mask" in wd:
         eng_world.vein_mask = np.asarray(wd["vein_mask"], dtype=np.int8)
+    if "mist_mask" in wd:
+        eng_world.mist_mask = np.asarray(wd["mist_mask"], dtype=np.int8)
+    if "ore_mask" in wd:
+        eng_world.ore_mask = np.asarray(wd["ore_mask"], dtype=np.int8)
+    if "hazard_mask" in wd:
+        eng_world.hazard_mask = np.asarray(wd["hazard_mask"], dtype=np.int8)
+    if "artifacts" in wd:
+        eng_world.artifacts = {int(k): [dict(x) for x in v] for k, v in wd["artifacts"].items()}
     eng_world.regen_to = engine.world.regen_to
     eng_world.regen_every = getattr(engine.world, "regen_every", 1)
     eng_world.peaks = getattr(engine.world, "peaks", [])

@@ -1,0 +1,104 @@
+# ============================================================
+# Stage 5: Compact 64x64 Arena + Bottleneck/Longevity Awareness + Strategic Intent Layer
+# - 紧凑 64x64 三山谷舞台（80~140 人），高密度真实社交/争夺碰撞
+# - 根治开局白送灵石泛滥（stones_per_peak: 5）+ 满蓝禁止无意义吃灵石
+# - 凡人寿元压紧至 120（30岁衰老倒逼破境长生）+ 破境本源气血涌入（严格守恒）
+# - Stage 4 显式实体反事实推演 + Level-2 递归威慑 + Stage 5 慢时间尺度战略意图锁
+# ============================================================
+_base: m2_entity_cortex_stage4.yaml
+
+world:
+  h: 64
+  w: 64
+  basins: 3
+  peaks: 2
+  stones_per_peak: 5
+  center_exclude_r: 8
+  center_eye_rate: 18.0
+  basin_eye_rate: 12.0
+
+physics:
+  ambient_crowd_penalty: 0.12
+  breakthrough_vit_surge: true
+
+init:
+  population: 80
+
+evolution:
+  max_pop: 140
+
+brain:
+  intent_period: 12
+  intent_strength: 0.18
+
+realms:
+  - realm: 0                         # 凡人：寿元紧迫（120轮=30岁），倒逼求道破境
+    cult_threshold: 0
+    vit_cap: 40
+    mp_cap: 20
+    rest_vit_gain: 0.80
+    upkeep: 0.65
+    lifespan: 120
+    carry_cap: 3
+    intake_cap: 120
+    breakthrough_len: null
+    hear_radius: 1
+    melee_dmg: 6
+    skill_base: 1
+    spray_cost_coeff: 0.30
+  - realm: 1                         # 炼气期：寿元翻 5 倍（600轮=150岁），可秒杀凡人
+    cult_threshold: 80
+    vit_cap: 160
+    mp_cap: 160
+    rest_vit_gain: 3.0
+    upkeep: 0.40
+    lifespan: 600
+    carry_cap: 8
+    intake_cap: 800
+    breakthrough_len: 3
+    hear_radius: 3
+    melee_dmg: 45
+    skill_base: 8
+    spray_cost_coeff: 0.22
+  - realm: 2                         # 筑基期
+    cult_threshold: 600
+    vit_cap: 550
+    mp_cap: 550
+    rest_vit_gain: 10.0
+    upkeep: 0.35
+    lifespan: 1600
+    carry_cap: 16
+    intake_cap: 3000
+    breakthrough_len: 5
+    hear_radius: 5
+    melee_dmg: 150
+    skill_base: 24
+    spray_cost_coeff: 0.18
+  - realm: 3                         # 金丹期
+    cult_threshold: 3500
+    vit_cap: 1800
+    mp_cap: 1800
+    rest_vit_gain: 30.0
+    upkeep: 0.2
+    lifespan: 4500
+    carry_cap: 32
+    intake_cap: 8000
+    breakthrough_len: 7
+    hear_radius: 8
+    melee_dmg: 520
+    skill_base: 75
+    spray_cost_coeff: 0.15
+  - realm: 4                         # 元婴期
+    cult_threshold: 30000
+    vit_cap: 5500
+    mp_cap: 5500
+    rest_vit_gain: 80.0
+    upkeep: 0.1
+    lifespan: 12000
+    carry_cap: 64
+    intake_cap: 18000
+    breakthrough_len: 9
+    hear_radius: 12
+    melee_dmg: 1700
+    skill_base: 220
+    spray_cost_coeff: 0.12
